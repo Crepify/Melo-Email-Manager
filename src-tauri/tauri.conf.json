@@ -5,7 +5,7 @@
   "identifier": "co.alexmakes.melo",
   "build": {
     "frontendDist": "dist",
-    "beforeBuildCommand": "node ../scripts/pack.mjs"
+    "beforeBuildCommand": "node scripts/pack.mjs"
   },
   "app": {
     "windows": [
