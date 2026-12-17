@@ -8,7 +8,8 @@
     "beforeBuildCommand": "node scripts/pack.mjs"
   },
   "app": {
-    "windows": [
+    "withGlobalTauri": true,
+  "windows": [
       {
         "title": "Melo — all your mail, calm",
         "width": 1280,

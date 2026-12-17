@@ -1,0 +1,314 @@
+//! IMAP sync + SMTP send. XOAUTH2 or app password (Advanced). Blocking, no tokio.
+
+use crate::config::AccountCreds;
+use crate::{CoreError, CoreResult};
+use base64::Engine;
+
+pub fn xoauth2_string(email: &str, access_token: &str) -> String {
+    let raw = format!("user={email}\x01auth=Bearer {access_token}\x01\x01");
+    base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+}
+
+fn imap_host_for(provider: &str) -> (&'static str, u16) {
+    match provider {
+        "google" => ("imap.gmail.com", 993),
+        "microsoft" => ("outlook.office365.com", 993),
+        _ => ("", 993),
+    }
+}
+
+fn smtp_host_for(provider: &str) -> (&'static str, u16) {
+    match provider {
+        "google" => ("smtp.gmail.com", 587),
+        "microsoft" => ("smtp.office365.com", 587),
+        _ => ("", 587),
+    }
+}
+
+/// Parsed message shape handed to the cache layer.
+#[derive(Debug, Default, Clone)]
+pub struct FetchedMessage {
+    pub uid: i64,
+    pub message_id: String,
+    pub in_reply_to: String,
+    pub refs: String,
+    pub from_addr: String,
+    pub from_name: String,
+    pub to_addrs: String,
+    pub cc_addrs: String,
+    pub subject: String,
+    pub date: String,
+    pub flags: String,
+    pub has_attachments: bool,
+    pub preview: String,
+    pub body_text: String,
+    pub body_html: String,
+    pub size: i64,
+}
+
+pub fn parse_rfc822(uid: i64, raw: &[u8], flags: &str) -> FetchedMessage {
+    let mut m = FetchedMessage { uid, flags: flags.to_string(), size: raw.len() as i64, ..Default::default() };
+    let parsed = match mailparse::parse_mail(raw) {
+        Ok(p) => p,
+        Err(_) => return m,
+    };
+    for h in &parsed.headers {
+        let key = h.get_key().to_lowercase();
+        let val = h.get_value().trim().to_string();
+        match key.as_str() {
+            "message-id" => m.message_id = val,
+            "in-reply-to" => m.in_reply_to = val,
+            "references" => m.refs = val,
+            "from" => {
+                if let Some(mailparse::MailAddr::Single(mb)) =
+                    mailparse::addrparse(&val).ok().and_then(|a| a.first().cloned())
+                {
+                    m.from_addr = mb.addr;
+                    m.from_name = mb.display_name.unwrap_or_default().trim_matches('"').to_string();
+                }
+                if m.from_addr.is_empty() {
+                    m.from_addr = val.clone();
+                }
+            }
+            "to" => m.to_addrs = val,
+            "cc" => m.cc_addrs = val,
+            "subject" => m.subject = val,
+            "date" => m.date = val,
+            _ => {}
+        }
+    }
+    // Walk parts for text/html + attachments.
+    let mut stack = vec![parsed];
+    while let Some(part) = stack.pop() {
+        let ctype = part.ctype.mimetype.to_lowercase();
+        let cd = part
+            .headers
+            .iter()
+            .find(|h| h.get_key().to_lowercase() == "content-disposition")
+            .map(|h| h.get_value().to_lowercase())
+            .unwrap_or_default();
+        if cd.contains("attachment") {
+            m.has_attachments = true;
+        }
+        if ctype == "text/plain" && m.body_text.is_empty() {
+            m.body_text = part.get_body().unwrap_or_default();
+        } else if ctype == "text/html" && m.body_html.is_empty() {
+            m.body_html = part.get_body().unwrap_or_default();
+        } else if ctype.starts_with("multipart/") {
+            stack.extend(part.subparts);
+        }
+    }
+    m.preview = m.body_text.chars().take(400).collect::<String>().replace('\n', " ");
+    if m.preview.is_empty() {
+        m.preview = m.body_html.chars().take(400).collect::<String>();
+    }
+    m
+}
+
+/// Fresh access token if the stored one is within 60 s of expiry (needs refresh).
+pub fn ensure_fresh_token(
+    creds: &mut AccountCreds,
+    provider: &str,
+    client_id: &str,
+    client_secret: &str,
+) -> CoreResult<String> {
+    if creds.access_token.is_empty() {
+        return Err(CoreError::Auth("no access token — connect the account again".into()));
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0);
+    if creds.expires_at - now > 60 || creds.refresh_token.is_empty() {
+        return Ok(creds.access_token.clone());
+    }
+    let ts = crate::oauth::refresh(provider, client_id, client_secret, &creds.refresh_token)?;
+    creds.access_token = ts.access_token.clone();
+    creds.expires_at = now + ts.expires_in;
+    Ok(ts.access_token)
+}
+
+/// IMAP session type alias (TLS stream).
+pub type ImapSession = imap::Session<native_tls::TlsStream<std::net::TcpStream>>;
+
+pub fn imap_connect(email: &str, creds: &AccountCreds, access_token: &str) -> CoreResult<ImapSession> {
+    let (host, port) = if !creds.imap_host.is_empty() {
+        (creds.imap_host.as_str(), creds.imap_port)
+    } else {
+        imap_host_for(&creds.provider)
+    };
+    if host.is_empty() {
+        return Err(CoreError::Mail("no IMAP host configured".into()));
+    }
+    let tls = native_tls::TlsConnector::builder()
+        .build()
+        .map_err(|e| CoreError::Mail(format!("tls: {e}")))?;
+    let client = imap::connect((host, port), host, &tls)
+        .map_err(|e| CoreError::Mail(format!("IMAP connect: {e}")))?;
+    let mut session = if creds.password.is_empty() {
+        let x = xoauth2_string(email, access_token);
+        client
+            .authenticate("XOAUTH2", &XoAuth2Auth { initial: x.into_bytes() })
+            .map_err(|e| CoreError::Auth(format!("IMAP XOAUTH2: {}", e.0)))?
+    } else {
+        client
+            .login(email, &creds.password)
+            .map_err(|e| CoreError::Auth(format!("IMAP login: {}", e.0)))?
+    };
+    session
+        .select("INBOX")
+        .map_err(|e| CoreError::Mail(format!("select: {e}")))?;
+    Ok(session)
+}
+
+struct XoAuth2Auth {
+    initial: Vec<u8>,
+}
+
+impl imap::Authenticator for XoAuth2Auth {
+    type Response = Vec<u8>;
+    fn process(&self, _challenge: &[u8]) -> Self::Response {
+        self.initial.clone()
+    }
+}
+
+/// Fetch new UIDs in `folder` (uid_next..*), newest-first capped at `cap`.
+pub fn sync_folder(
+    session: &mut ImapSession,
+    folder: &str,
+    uid_next: i64,
+    cap: usize,
+) -> CoreResult<Vec<FetchedMessage>> {
+    session
+        .select(folder)
+        .map_err(|e| CoreError::Mail(format!("select {folder}: {e}")))?;
+    let uids = session
+        .uid_search(&(if uid_next > 1 { format!("{uid_next}:*") } else { "1:*".to_string() }))
+        .map_err(|e| CoreError::Mail(format!("search: {e}")))?;
+    let mut uid_list: Vec<u32> = uids.into_iter().map(|u| u as u32).collect();
+    uid_list.sort_unstable();
+    if uid_list.len() > cap {
+        uid_list = uid_list[uid_list.len() - cap..].to_vec();
+    }
+    if uid_list.is_empty() {
+        return Ok(vec![]);
+    }
+    let set = uid_list.iter().map(|u| u.to_string()).collect::<Vec<_>>().join(",");
+    let fetches = session
+        .uid_fetch(&set, "(FLAGS RFC822)")
+        .map_err(|e| CoreError::Mail(format!("fetch: {e}")))?;
+    let mut out = Vec::new();
+    for f in fetches.iter() {
+        let uid = f.uid.map(|u| u as i64).unwrap_or(0);
+        if let Some(body) = f.body() {
+            let flags = if f.flags().iter().any(|fl| matches!(fl, imap::types::Flag::Seen)) {
+                "seen"
+            } else {
+                "unseen"
+            };
+            out.push(parse_rfc822(uid, body, flags));
+        }
+    }
+    Ok(out)
+}
+
+pub fn mark_seen(session: &mut ImapSession, folder: &str, uid: i64, seen: bool) -> CoreResult<()> {
+    session
+        .select(folder)
+        .map_err(|e| CoreError::Mail(format!("select {folder}: {e}")))?;
+    let uid_s = uid.to_string();
+    if seen {
+        session.uid_store(&uid_s, "+FLAGS (\\Seen)").map_err(|e| CoreError::Mail(e.to_string()))?;
+    } else {
+        session.uid_store(&uid_s, "-FLAGS (\\Seen)").map_err(|e| CoreError::Mail(e.to_string()))?;
+    }
+    Ok(())
+}
+
+pub fn mark_starred(session: &mut ImapSession, folder: &str, uid: i64, starred: bool) -> CoreResult<()> {
+    session
+        .select(folder)
+        .map_err(|e| CoreError::Mail(format!("select {folder}: {e}")))?;
+    let uid_s = uid.to_string();
+    if starred {
+        session.uid_store(&uid_s, "+FLAGS (\\Flagged)").map_err(|e| CoreError::Mail(e.to_string()))?;
+    } else {
+        session.uid_store(&uid_s, "-FLAGS (\\Flagged)").map_err(|e| CoreError::Mail(e.to_string()))?;
+    }
+    Ok(())
+}
+
+pub fn list_folders(session: &mut ImapSession) -> CoreResult<Vec<String>> {
+    let list = session.list(Some(""), Some("*")).map_err(|e| CoreError::Mail(e.to_string()))?;
+    Ok(list.iter().map(|n| n.name().to_string()).collect())
+}
+
+/// Send a plain/HTML mail via SMTP (STARTTLS). XOAUTH2 or app password.
+pub fn send_email(
+    email: &str,
+    creds: &AccountCreds,
+    access_token: &str,
+    to: &str,
+    cc: &str,
+    subject: &str,
+    body_text: &str,
+    body_html: &str,
+) -> CoreResult<()> {
+    use lettre::message::{header::ContentType, MultiPart, SinglePart};
+    use lettre::transport::smtp::authentication::{Credentials as SmtpCreds, Mechanism};
+    use lettre::{Message, SmtpTransport, Transport};
+
+    let (host, port) = if !creds.smtp_host.is_empty() {
+        (creds.smtp_host.as_str(), creds.smtp_port)
+    } else {
+        smtp_host_for(&creds.provider)
+    };
+    if host.is_empty() {
+        return Err(CoreError::Mail("no SMTP host configured".into()));
+    }
+
+    let mut builder = Message::builder()
+        .from(email.parse().map_err(|e| CoreError::Mail(format!("from: {e}")))?)
+        .subject(subject);
+    for a in to.split(',').filter(|s| !s.trim().is_empty()) {
+        builder = builder.to(a.trim().parse().map_err(|e| CoreError::Mail(format!("to: {e}")))?);
+    }
+    for a in cc.split(',').filter(|s| !s.trim().is_empty()) {
+        builder = builder.cc(a.trim().parse().map_err(|e| CoreError::Mail(format!("cc: {e}")))?);
+    }
+
+    let body = if body_html.is_empty() {
+        MultiPart::mixed().singlepart(
+            SinglePart::builder()
+                .header(ContentType::TEXT_PLAIN)
+                .body(body_text.to_string()),
+        )
+    } else {
+        MultiPart::alternative()
+            .singlepart(SinglePart::builder().header(ContentType::TEXT_PLAIN).body(body_text.to_string()))
+            .singlepart(SinglePart::builder().header(ContentType::TEXT_HTML).body(body_html.to_string()))
+    };
+    let email_msg = builder.multipart(body).map_err(|e| CoreError::Mail(format!("build: {e}")))?;
+
+    let creds_for_auth = if creds.password.is_empty() {
+        SmtpCreds::new(email.to_string(), access_token.to_string())
+    } else {
+        SmtpCreds::new(email.to_string(), creds.password.clone())
+    };
+    let mechanisms = if creds.password.is_empty() {
+        vec![Mechanism::Xoauth2]
+    } else {
+        vec![Mechanism::Plain]
+    };
+
+    let transport = SmtpTransport::starttls_relay(host)
+        .map_err(|e| CoreError::Mail(format!("smtp relay: {e}")))?
+        .port(port)
+        .credentials(creds_for_auth)
+        .authentication(mechanisms)
+        .build();
+    transport
+        .send(&email_msg)
+        .map_err(|e| CoreError::Mail(format!("send: {e}")))?;
+    Ok(())
+}

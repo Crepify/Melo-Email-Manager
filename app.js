@@ -622,7 +622,7 @@ function settingsView() {
     </div>`
     : `<div class="set-row"><div class="lbl"><b>AI is off</b><span>Turn it on above to draft, sort and nudge. Everything stays button-triggered.</span></div></div>`;
 
-  return `<div class="view-inner settings-grid">
+  return `<div class="view-inner settings-grid">${window.MELO && window.MELO.available ? window.MELO.settingsSection() : ''}
     <section class="card card-pad">
       <div class="sec-head" style="margin-bottom:6px"><h2>Layout &amp; interface</h2><span class="hint">make Melo fit your hands</span></div>
       <div class="set-row">

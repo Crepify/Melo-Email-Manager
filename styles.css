@@ -634,17 +634,28 @@ html { color-scheme: light; }
 html[data-theme="dark"] { color-scheme: dark; }
 select {
   appearance: none;
-  background: var(--panel) !important;
-  color: var(--ink-1) !important;
-  border: 1px solid var(--line-1);
+  background: var(--bg-surface) !important;
+  color: var(--text-primary) !important;
+  border: 1px solid var(--border-subtle);
   border-radius: 12px;
   padding: 8px 30px 8px 12px;
   font: 500 13px/1.2 var(--font-sans);
-  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%), linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
   background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%;
   background-size: 5px 5px;
   background-repeat: no-repeat;
   cursor: pointer;
 }
-select option { background: var(--panel); color: var(--ink-1); }
-select:focus-visible { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2px rgba(91,138,245,.25); }
+select option { background: var(--bg-surface); color: var(--text-primary); }
+select:focus-visible { outline: none; border-color: var(--accent); box-shadow: 0 0 0 2px rgba(91,138,245,.25); }
+
+/* ===== Backend settings panel (Accounts & sign-in) ===== */
+.melo-acc-list { display: grid; gap: 10px; margin: 12px 0 4px; }
+.melo-acc-row { display: flex; justify-content: space-between; align-items: center; gap: 12px;
+  padding: 10px 12px; border: 1px solid var(--border-subtle); border-radius: var(--radius-ctl); }
+.melo-acc-mail { font-weight: 600; font-size: 13px; color: var(--text-primary); }
+.melo-acc-meta { color: var(--text-secondary); font-size: 12px; margin-top: 2px; }
+.melo-acc-actions { display: flex; gap: 8px; }
+.melo-form { display: grid; gap: 8px; max-width: 440px; }
+.melo-form label { display: grid; gap: 4px; font-size: 12px; color: var(--text-secondary); }
+.melo-form .input { width: 100%; }
