@@ -77,3 +77,28 @@ python3 -m http.server 4173
 - `@googledrive/` mentions resolve against a **fake Drive index**; a production build
   would use the Google Drive API.
 - The demo classifier is real code (`agent.js`), fully local. Nothing is sent anywhere.
+
+
+## Desktop app (Linux, Windows, macOS)
+
+Every push to `main` builds standalone desktop binaries via GitHub Actions.
+Download them from **Actions → Desktop builds → latest run → Artifacts**:
+
+| Artifact | What you get |
+|---|---|
+| `melo-linux-x64` | `Melo_0.1.0_amd64.AppImage` (chmod +x, then double-click) and `melo_0.1.0_amd64.deb` (`sudo dpkg -i`) |
+| `melo-windows-x64` | `Melo_0.1.0_x64-setup.exe` installer (SmartScreen: More info → Run anyway — binaries are unsigned) |
+| `melo-macos-arm64` / `melo-macos-x64` | `Melo_0.1.0_*.dmg` (drag to Applications; first launch: right-click → Open — unsigned) |
+
+Or build locally with Node + Rust installed:
+
+```bash
+npm install
+# Linux also needs: sudo apt-get install -y libwebkit2gtk-4.1-dev build-essential \
+#   libssl-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev
+npx tauri build --bundles appimage,deb   # linux
+npx tauri build --bundles nsis           # windows
+npx tauri build --bundles dmg            # macOS
+```
+
+Artifacts expire after 90 days.
