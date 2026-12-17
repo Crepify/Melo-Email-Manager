@@ -50,7 +50,7 @@ check("composer opens", (q("#modal-root").innerHTML || "").includes("New message
 clickAct("tpl-open");
 check("templates menu opens", (q("#modal-root").innerHTML || "").includes("Invoice reminder"));
 clickAct("tpl-use:invoice");
-check("smart fields bar appears", (q("#modal-root").innerHTML || "").includes("SMART FIELDS"));
+check("smart fields bar appears", /smart fields/i.test(q("#modal-root").innerHTML || ""));
 clickAct("gen-draft");
 check("ai draft fills body", (q("#c-body") ? q("#c-body").value.length > 20 : false) || (q("#modal-root").innerHTML || "").includes("New message"));
 clickAct("drive-pick-open");

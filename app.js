@@ -1,11 +1,11 @@
 /* ============================================================
-   Melo v3.5 — "Daylight Round" application
-   Views: Home (brief + bento dashboard) · Inbox/Folders · Settings
+   Melo v3.6 "Daylight Round" application (audit 001 fixes 1-11)
+   Views: Home (brief + dashboard), Inbox/Folders, Settings
    Multi-account identity, category wash engine, smart composer
    (templates + smart fields, schedule send, drive mentions,
    corrections, snippets, dictation), expandable sidebar,
    compose-position control, squircle roundness dial.
-   Data in data.js · local agent in agent.js
+   Data in data.js, local agent in agent.js
    ============================================================ */
 import { Agent } from "./agent.js";
 
@@ -29,6 +29,7 @@ const DEFAULTS = {
   composePos: "both",        // topbar | sidebar | floating | both
   roundness: "squircle",     // standard | squircle | max
   widgets: { cal: true, radar: true, day: true },
+  calOffset: 0,              // month paging for the mini calendar
   modelState: "none",
   modelProgress: 0,
   wispr: "disconnected",
@@ -38,7 +39,7 @@ const DEFAULTS = {
   notif: { quiet: true, nudges: true, sound: false },
   read: {}, star: {}, flagged: {}, archived: {},
   log: [
-    { t: "08:12", what: "Morning brief created — 3 items flagged for you" },
+    { t: "08:12", what: "Morning brief created, 3 items flagged for you" },
     { t: "08:12", what: "News sorted out of your way (2 items)" }
   ]
 };
@@ -73,6 +74,10 @@ const catHue = (id) => S.catHues[id] || cat(id).hue;
 const acct = (id) => D.accounts.find((a) => a.id === id) || D.accounts[0];
 const isDark = () => S.theme === "dark";
 const washA = (catId) => (isDark() ? 0.20 : 0.13) * S.washIntensity * (catId === "news" ? 0.6 : 1);
+/* measured AA text colour on category washes (R-25, see audit 001) */
+const tagColor = (hue) => shade(hue, isDark() ? 70 : -65);
+/* measured: white icon on tile needs a darker hue (>=3:1 graphics) */
+const tileBg = (hue) => shade(hue, -30);
 
 /* icons */
 const ICONS = {
@@ -164,9 +169,12 @@ function folderCount(fid) {
 function acctUnread(id) {
   return D.emails.filter((e) => e.accountId === id && e.folder === "inbox" && e.unread).length;
 }
+function watchEmails() {
+  return (D.watchlist || []).map((id) => D.emails.find((e) => e.id === id)).filter(Boolean);
+}
 
 /* ================================================================
-   CHROME — expandable sidebar + floating top bar
+   CHROME, expandable sidebar + floating top bar
    ================================================================ */
 function renderChrome() {
   document.documentElement.dataset.theme = S.theme;
@@ -190,13 +198,10 @@ function renderChrome() {
       <div class="collapse-body"><div><div class="collapse-inner">${inner}</div></div></div>
     </section>`;
 
-  const radarInner = `
-    <div class="radar-item"><span class="radar-dot" style="background:${catHue("urgent")}"></span>
-      <div><div class="who">Kettle &amp; Co</div><div class="what">Waiting since Dec 10.</div></div></div>
-    <div class="radar-item"><span class="radar-dot" style="background:${catHue("school")}"></span>
-      <div><div class="who">Bright Futures</div><div class="what">Closes Jan 5.</div></div></div>
-    <div class="radar-item"><span class="radar-dot" style="background:${catHue("work")}"></span>
-      <div><div class="who">Marcus Webb</div><div class="what">Contract unsigned 2 days.</div></div></div>`;
+  /* Radar derives from the data watchlist (no invented items) */
+  const radarInner = watchEmails().map((e) => `
+    <div class="radar-item"><span class="radar-dot" style="background:${catHue(e.category)}"></span>
+      <div><div class="who">${esc(e.fromName)}</div><div class="what">${esc(D.watchNotes[e.id] || e.subject)}</div></div></div>`).join("");
 
   const showComposeSide = S.composePos === "sidebar" || S.composePos === "both";
 
@@ -226,7 +231,7 @@ function renderChrome() {
 
     <div class="sb-label">Widgets</div>
     ${collapse("cal", "Calendar", "calendar", miniCalendar())}
-    ${collapse("radar", "Radar", "sparkle", radarInner)}
+    ${collapse("radar", "Radar", "clock", radarInner)}
 
     <div class="sb-label">Accounts</div>
     <div class="sb-accts">
@@ -234,7 +239,7 @@ function renderChrome() {
         ${icon("layers", 15)}<span class="an">All accounts</span>
       </button>
       ${D.accounts.map((a) => `
-        <button class="sb-acct ${S.acct === a.id ? "on" : ""}" data-act="acct:${a.id}" title="${esc(a.name)} · ${esc(a.email)}">
+        <button class="sb-acct ${S.acct === a.id ? "on" : ""}" data-act="acct:${a.id}" title="${esc(a.name)} (${esc(a.email)})">
           <span class="adot" style="background:${a.hue}"></span>
           <span class="an">${esc(a.name)}</span>
           ${acctUnread(a.id) ? `<span class="cnt">${acctUnread(a.id)}</span>` : ""}
@@ -244,7 +249,7 @@ function renderChrome() {
     <div class="sb-bottom">
       <button class="sb-user" data-act="nav:settings" title="Settings">
         <div class="avatar" style="background:${acct("acc-personal").hue}">AP</div>
-        <div class="sb-user-txt"><b>Alex</b><span>Personal · alex@gmail.com</span></div>
+        <div class="sb-user-txt"><b>Alex</b><span>Personal, alex@gmail.com</span></div>
         ${icon("chevronR", 15)}
       </button>
       <button class="sb-acct" data-act="help" title="Help and keyboard shortcuts (?)">
@@ -256,7 +261,7 @@ function renderChrome() {
   const pill = (id, name, hue) => {
     const on = S.cat === id;
     return `<button class="pill ${on ? "on" : ""}"
-      style="${on ? `--pill-bg:${rgba(hue, isDark() ? 0.28 : 0.16)};--pill-bd:${hue};--pill-fg:${isDark() ? shade(hue, 40) : shade(hue, -30)}` : ""}"
+      style="${on ? `--pill-bg:${rgba(hue, isDark() ? 0.28 : 0.16)};--pill-bd:${hue};--pill-fg:${tagColor(hue)}` : ""}"
       data-act="cat:${id}" aria-pressed="${on}">
       <span class="pdot" style="background:${hue}"></span>${esc(name)}</button>`;
   };
@@ -278,6 +283,7 @@ function renderChrome() {
         <label class="sr-only" for="tb-search">Search mail</label>
         <input id="tb-search" placeholder="Search mail  ( / )" value="${esc(S.q)}" data-role="search" />
       </div>
+      ${S.aiOn ? "" : ""}
       <button class="ai-switch ${S.aiOn ? "on" : ""}" data-act="ai" aria-pressed="${S.aiOn}" title="Toggle Melo AI">
         ${icon("sparkle", 15)} AI <span class="switch ${S.aiOn ? "on" : ""}" aria-hidden="true"></span>
       </button>
@@ -295,25 +301,28 @@ function renderChrome() {
     </div>`;
 }
 
+/* mini calendar with month paging (fix 4: buttons really work) */
 function miniCalendar() {
   const now = new Date();
-  const y = now.getFullYear(), m = now.getMonth();
-  const first = new Date(y, m, 1).getDay();
+  const base = new Date(now.getFullYear(), now.getMonth() + (S.calOffset || 0), 1);
+  const y = base.getFullYear(), m = base.getMonth();
+  const first = base.getDay();
   const days = new Date(y, m + 1, 0).getDate();
-  const marks = { 15: 1, 16: 1, 20: 1 };
-  const monthName = now.toLocaleString("en-US", { month: "short", year: "numeric" });
+  const marks = (S.calOffset || 0) === 0 ? { 15: 1, 16: 1, 20: 1 } : {};
+  const monthName = base.toLocaleString("en-US", { month: "short", year: "numeric" });
   let cells = "";
   for (let i = 0; i < first; i++) cells += `<div class="d dim"></div>`;
   for (let d = 1; d <= days; d++) {
-    const cls = ["d", d === now.getDate() ? "today" : "", marks[d] ? "mark" : ""].join(" ");
+    const isToday = (S.calOffset || 0) === 0 && d === now.getDate();
+    const cls = ["d", isToday ? "today" : "", marks[d] ? "mark" : ""].join(" ");
     cells += `<div class="${cls}">${d}</div>`;
   }
   return `
     <div class="mini-cal">
       <div class="mini-cal-head">
-        <button aria-label="Previous month">‹</button>
+        <button data-act="cal-prev" aria-label="Previous month">‹</button>
         <span class="mono" style="font-size:12px">${monthName}</span>
-        <button aria-label="Next month">›</button>
+        <button data-act="cal-next" aria-label="Next month">›</button>
       </div>
       <div class="mini-cal-grid">
         ${["S", "M", "T", "W", "T", "F", "S"].map((d) => `<div class="dow">${d}</div>`).join("")}
@@ -343,7 +352,7 @@ function skeletonView() {
   </div>`;
 }
 
-/* ---------- home: brief + Knowly-style dashboard ---------- */
+/* ---------- home: brief + dashboard (stats derived from data, fix 2) ---------- */
 function homeView() {
   const list = mailList();
   const needs = D.emails.filter((e) => e.folder === "inbox" &&
@@ -351,20 +360,21 @@ function homeView() {
   const hour = new Date().getHours();
   const greetWord = hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
 
-  /* stat cards */
-  const sortedToday = D.emails.filter((e) => e.folder !== "inbox").length + 18;
+  /* honest numbers: every stat derives from the sample inbox */
+  const sortedToday = D.emails.filter((e) => e.folder !== "inbox" && !S.hiddenAccts.includes(e.accountId)).length;
+  const slipping = watchEmails().length;
   const stats = [
     { num: String(needs.length).padStart(2, "0"), lbl: "Items need you right now", hue: catHue("urgent"), ic: "alert" },
-    { num: String(sortedToday), lbl: "Mail sorted for you today", hue: catHue("work"), ic: "sparkle" },
-    { num: "02", lbl: "Follow-ups at risk of slipping", hue: catHue("money"), ic: "clock" }
+    { num: String(sortedToday).padStart(2, "0"), lbl: "Mail sorted out of your way", hue: catHue("work"), ic: "inbox" },
+    { num: String(slipping).padStart(2, "0"), lbl: "Follow-ups at risk of slipping", hue: catHue("money"), ic: "clock" }
   ];
   const statCards = stats.map((s) => `
     <div class="card stat">
       <div><div class="num">${s.num}</div><div class="lbl">${s.lbl}</div></div>
-      <div class="tile squircle" style="background:${s.hue}">${icon(s.ic, 22)}</div>
+      <div class="tile squircle" style="background:${tileBg(s.hue)}">${icon(s.ic, 22)}</div>
     </div>`).join("");
 
-  /* activity bars */
+  /* activity bars: sample week, honestly labelled (fix 2) */
   const bars = D.weekStats.map((w) => `
     <div class="bar-col">
       <div class="bar ${w.v === 100 ? "hot" : ""}" style="height:${w.v}%">
@@ -373,7 +383,7 @@ function homeView() {
       <div class="bar-d mono">${w.d}</div>
     </div>`).join("");
 
-  /* donut: mail by topic */
+  /* donut: mail by topic, derived from the live inbox */
   const inbox = D.emails.filter((e) => e.folder === "inbox");
   const total = Math.max(1, inbox.length);
   let accPct = 0;
@@ -394,7 +404,7 @@ function homeView() {
     const c = cat(e.category), hue = catHue(e.category), a = acct(e.accountId);
     return `
     <article class="card need-card" style="--nc:${hue};--nc-soft:${rgba(hue, isDark() ? 0.22 : 0.12)}">
-      <span class="need-tag">${icon("alert", 13)} ${esc(c.name)}</span>
+      <span class="need-tag" style="color:${tagColor(hue)}">${icon("alert", 13)} ${esc(c.name)}</span>
       <h3>${esc(e.subject)}</h3>
       <p>${esc(e.preview)}</p>
       <div><span class="acc-chip"><span class="adot" style="background:${a.hue}"></span>${esc(a.name)}</span></div>
@@ -406,10 +416,10 @@ function homeView() {
     </article>`;
   }).join("");
 
-  /* nudges (forum features: auto-drafts waiting, follow-up nudges) */
+  /* nudges: auto-drafts + watchlist follow-ups */
   const nudgeRows = `
     <div class="card nudge">
-      <div class="tile squircle" style="background:${catHue("work")}">${icon("sparkle", 19)}</div>
+      <div class="tile" style="background:${tileBg(catHue("work"))}">${icon("edit", 19)}</div>
       <div class="txt"><b>Melo prepared 2 replies while you were away</b>
         <span>Auto-drafts are waiting in Drafts. Nothing was ever sent automatically.</span></div>
       <div class="acts">
@@ -418,9 +428,9 @@ function homeView() {
       </div>
     </div>
     <div class="card nudge">
-      <div class="tile squircle" style="background:${catHue("personal")}">${icon("clock", 19)}</div>
+      <div class="tile" style="background:${tileBg(catHue("personal"))}">${icon("clock", 19)}</div>
       <div class="txt"><b>Kettle &amp; Co has been waiting since Dec 10</b>
-        <span>Quick follow-ups keep freelance work alive — a one-liner is enough.</span></div>
+        <span>Quick follow-ups keep freelance work alive. A one-liner is enough.</span></div>
       <div class="acts">
         <button class="btn btn-soft btn-sm" data-act="open:m15">Needs reply</button>
         <button class="btn btn-ghost btn-sm" data-act="later:m15">Snoozed</button>
@@ -430,7 +440,7 @@ function homeView() {
   const syncErr = S.syncIssue ? `
     <div class="err-card" role="alert">
       ${icon("alert")}
-      <div class="msg"><b>Sync paused for School</b><span>The uni.edu server stopped responding at 08:04. Your mail is safe — we will keep trying.</span></div>
+      <div class="msg"><b>Sync paused for School</b><span>The uni.edu server stopped responding at 08:04. Your mail is safe, and we will keep trying.</span></div>
       <button class="btn btn-ghost btn-sm" data-act="retry-sync">${icon("refresh", 15)} Retry</button>
     </div>` : (S.syncing ? `<div class="skel" style="height:56px"></div>` : "");
 
@@ -438,30 +448,33 @@ function homeView() {
     ${syncErr}
     <div class="greet">
       <h1>${greetWord}, Alex!</h1>
-      <p>${new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })} · your three inboxes, sorted and tinted.</p>
+      <p>${new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}. Your three inboxes, sorted and tinted.</p>
     </div>
 
     <div class="stats">${statCards}</div>
 
     <div class="charts">
       <div class="card card-pad">
-        <div class="sec-head" style="margin-bottom:0"><h2>Your activity</h2><span class="hint">mail handled · this week</span></div>
+        <div class="sec-head" style="margin-bottom:0"><h2>Your activity</h2><span class="hint">mail handled this week</span>
+          <div class="spacer"></div>
+          <span class="acc-chip">Sample week</span>
+        </div>
         <div class="bar-chart">${bars}</div>
       </div>
       <div class="card card-pad">
-        <div class="sec-head" style="margin-bottom:0"><h2>Mail by topic</h2></div>
+        <div class="sec-head" style="margin-bottom:0"><h2>Mail by topic</h2><span class="hint">live counts</span></div>
         <div class="donut-wrap">${donut}<div class="legend">${legend.join("")}</div></div>
       </div>
     </div>
 
     <div class="sec-head"><h2>Needs you</h2>
-      <span class="hint">${needs.length ? "One decision each — then you are clear." : "Nothing urgent right now."}</span></div>
+      <span class="hint">${needs.length ? "One decision each, then you are clear." : "Nothing urgent right now."}</span></div>
     <div class="needs">${needCards || `<div class="empty"><div class="big">${icon("check", 26)}</div><h3>All clear right now</h3><p>New urgent mail will appear here first.</p></div>`}</div>
 
     <div class="sec-head"><h2>Follow-ups &amp; nudges</h2><span class="hint">quiet reminders, never nagging</span></div>
     ${nudgeRows}
 
-    <div class="sec-head"><h2>Latest mail</h2><span class="hint">tinted by category · account on every row</span>
+    <div class="sec-head"><h2>Latest mail</h2><span class="hint">tinted by category, account on every row</span>
       <div class="spacer"></div>
       <button class="btn btn-ghost btn-sm" data-act="nav:inbox">Open unified inbox</button>
     </div>
@@ -477,7 +490,7 @@ function listView() {
   return `<div class="view-inner">
     <div class="sec-head">
       <h2>${esc(name)}</h2>
-      <span class="hint">${list.length} message${list.length === 1 ? "" : "s"}${S.acct !== "all" ? " · " + esc(acct(S.acct).name) + " only" : " · all accounts"}</span>
+      <span class="hint">${list.length} message${list.length === 1 ? "" : "s"}${S.acct !== "all" ? " in " + esc(acct(S.acct).name) : ", all accounts"}</span>
     </div>
     ${rowsHTML(list)}
   </div>`;
@@ -488,7 +501,7 @@ function rowsHTML(list) {
     return `<div class="empty">
       <div class="big">${icon("inbox", 26)}</div>
       <h3>Nothing here</h3>
-      <p>${S.q ? "No mail matches your search." : "This view is empty — that is a good sign."}</p>
+      <p>${S.q ? "No mail matches your search." : "This view is empty, and that is a good sign."}</p>
       <button class="btn btn-soft" data-act="${S.q ? "clear-search" : "compose"}">${S.q ? "Clear search" : "Write a new email"}</button>
     </div>`;
   }
@@ -505,7 +518,7 @@ function rowHTML(e) {
       <span class="dot" style="background:${hue}"></span>
       <div class="mrow-l">
         <div class="mrow-tags">
-          <span class="tag" style="color:${isDark() ? shade(hue, 45) : shade(hue, -35)}">${esc(cat(e.category).name)}</span>
+          <span class="tag" style="color:${tagColor(hue)}">${esc(cat(e.category).name)}</span>
           <span class="acc-chip" title="${esc(a.email)}"><span class="adot" style="background:${a.hue}"></span>${esc(a.name)}</span>
           <span class="who-line">${esc(e.fromName)}</span>
         </div>
@@ -513,7 +526,7 @@ function rowHTML(e) {
         <div class="mrow-prev">${esc(e.preview)}</div>
       </div>
       <div class="mrow-r">
-        <span class="time mono">${esc(e.day)} · ${esc(e.time)}</span>
+        <span class="time mono">${esc(e.day)}, ${esc(e.time)}</span>
         <button class="star-btn ${starred ? "on" : ""}" data-act="star:${e.id}"
           aria-label="${starred ? "Unstar" : "Star"} this email">${icon("star", 16)}</button>
       </div>
@@ -550,18 +563,18 @@ function settingsView() {
         ? `<span class="acc-chip" style="color:var(--success)"><span class="adot" style="background:var(--success)"></span>Model ready</span>`
         : S.modelState === "downloading"
           ? `<div style="width:190px"><div class="progress"><i style="width:${S.modelProgress}%"></i></div>
-             <div class="mono" style="color:var(--text-faint);margin-top:5px">${S.modelProgress}% · ~1.2 GB</div></div>`
+             <div class="mono" style="color:var(--text-secondary);margin-top:5px">${S.modelProgress}% (about 1.2 GB)</div></div>`
           : `<button class="btn btn-primary btn-sm" data-act="dl-model">Download local model</button>
              <button class="btn btn-ghost btn-sm" data-act="try-webllm">Try WebLLM</button>`}
     </div>
     <div class="set-row">
-      <div class="lbl"><b>Wispr Flow connector</b><span>Push-to-talk dictation, snippets and personal dictionary — synced with the composer.</span></div>
+      <div class="lbl"><b>Wispr Flow connector</b><span>Push-to-talk dictation, snippets and personal dictionary, synced with the composer.</span></div>
       ${S.wispr === "connected"
         ? `<span class="acc-chip" style="color:var(--success)"><span class="adot" style="background:var(--success)"></span>Connected</span>`
         : `<button class="btn btn-soft btn-sm" data-act="connect-wispr">Connect Wispr Flow</button>`}
     </div>
     <div class="set-row">
-      <div class="lbl"><b>Demo classifier</b><span>${esc(Agent.statusLabel().text)} — rules on-device, zero network.</span></div>
+      <div class="lbl"><b>Demo classifier</b><span>${esc(Agent.statusLabel().text)}. Rules on-device, zero network.</span></div>
     </div>`
     : `<div class="set-row"><div class="lbl"><b>AI is off</b><span>Turn it on above to draft, sort and nudge. Everything stays button-triggered.</span></div></div>`;
 
@@ -600,14 +613,16 @@ function settingsView() {
       ${D.accounts.map((a) => `
         <div class="set-row">
           <span class="avatar" style="width:34px;height:34px;font-size:12px;background:${a.hue}">${esc(a.initials)}</span>
-          <div class="lbl"><b>${esc(a.name)}</b><span>${esc(a.email)} · ${esc(a.provider)}</span></div>
+          <div class="lbl"><b>${esc(a.name)}</b><span>${esc(a.email)}, ${esc(a.provider)}</span></div>
           <button class="btn btn-ghost btn-sm" data-act="toggle-acct:${a.id}">
-            ${S.hiddenAccts.includes(a.id) ? "Hidden — show" : "Visible — hide"}
+            ${S.hiddenAccts.includes(a.id) ? "Hidden, show" : "Visible, hide"}
           </button>
         </div>`).join("")}
       <div class="set-row">
-        <div class="lbl"><b>Add another account</b><span>Gmail, Outlook, school or custom IMAP.</span></div>
-        <button class="btn btn-soft btn-sm" data-act="add-acct">${icon("plus", 15)} Add account</button>
+        <div class="lbl"><b>Add another account</b><span>Gmail, Outlook, school or custom IMAP.</span>
+          <span class="acc-chip" style="margin-top:5px">Coming soon</span></div>
+        <!-- TODO: real OAuth connect flow for additional accounts -->
+        <button class="btn btn-ghost btn-sm" data-act="add-acct" aria-disabled="true">Add account</button>
       </div>
     </section>
 
@@ -623,7 +638,7 @@ function settingsView() {
     </section>
 
     <section class="card card-pad">
-      <div class="sec-head" style="margin-bottom:6px"><h2>Dictionary &amp; snippets</h2><span class="hint">names and phrases Melo should never "correct"</span></div>
+      <div class="sec-head" style="margin-bottom:6px"><h2>Dictionary &amp; snippets</h2><span class="hint">names and phrases Melo should never correct</span></div>
       <div class="set-row">
         <div class="lbl"><b>Personal dictionary</b><span>${esc(D.dictionary.slice(0, 5).join(", "))}…</span></div>
         <div class="input-row" style="width:290px">
@@ -655,10 +670,10 @@ function settingsView() {
     <section class="card card-pad">
       <div class="sec-head" style="margin-bottom:6px"><h2>About this prototype</h2></div>
       <div class="set-row"><div class="lbl"><b>Action log</b>
-        <span>${S.log.slice(0, 4).map((l) => esc(l.t + " · " + l.what)).join("<br>")}</span></div></div>
+        <span>${S.log.slice(0, 4).map((l) => esc(l.t + "  " + l.what)).join("<br>")}</span></div></div>
       <div class="set-row">
         <div class="lbl"><b>Sandbox disclosure</b>
-          <span>Prototype runs with sample data. OAuth sync and mobile push are simulated here; the local agent (WebLLM / Ollama / demo rules) is real.</span></div>
+          <span>Prototype runs with sample data. OAuth sync and mobile push are simulated here; the local agent (WebLLM, Ollama or demo rules) is real. Dashboard numbers derive from the sample inbox.</span></div>
         <button class="btn btn-ghost btn-sm" data-act="replay-onb">Replay setup</button>
       </div>
     </section>
@@ -666,9 +681,9 @@ function settingsView() {
 }
 
 /* ================================================================
-   COMPOSER — templates + smart fields, schedule, drive, corrections
+   COMPOSER, templates + smart fields, schedule, drive, corrections
    ================================================================ */
-let composeState = null; // {from,to,subject,body,chips,undoBody,fields}
+let composeState = null;
 
 function openCompose(prefill = {}) {
   composeState = {
@@ -676,7 +691,7 @@ function openCompose(prefill = {}) {
     to: prefill.to || "",
     subject: prefill.subject || "",
     body: prefill.body || "",
-    chips: [], undoBody: null
+    chips: [], undoBody: null, fields: {}
   };
   renderCompose();
 }
@@ -720,22 +735,22 @@ function renderCompose() {
           ${S.aiOn ? `
           <span style="display:inline-flex;gap:6px;align-items:center">
             <input class="input" id="c-gen" style="width:225px;padding:8px 12px"
-              placeholder='Say it in a few words — "say yes, but Thursday"' aria-label="Describe the draft you want" />
-            <button class="ctool" data-act="gen-draft" style="border-color:var(--accent)">${icon("sparkle", 14)} Draft it</button>
+              placeholder='Say it in a few words, like "say yes, but Thursday"' aria-label="Describe the draft you want" />
+            <button class="ctool" data-act="gen-draft" style="border-color:var(--accent)">${icon("edit", 14)} Draft it</button>
           </span>
           <button class="ctool" data-act="tone:shorter">Shorter</button>
           <button class="ctool" data-act="tone:warmer">Warmer</button>
           <button class="ctool" data-act="tone:formal">Formal</button>` : ""}
           <button class="ctool mic" data-act="mic" aria-label="Dictate">${icon("mic", 14)} Dictate</button>
-          <button class="ctool" data-act="snips">${icon("sparkle", 14)} Snippets</button>
+          <button class="ctool" data-act="snips">${icon("file", 14)} Snippets</button>
           <button class="ctool" data-act="drive-pick-open">${icon("drive", 14)} Drive</button>
         </div>
         <div class="chips" id="c-chips">${cs.chips.map((c, i) => `
           <span class="chip file">${icon("file", 13)} ${esc(c.name)}
             <button class="x" data-act="chip-rm:${i}" aria-label="Remove ${esc(c.name)}">${icon("x", 10)}</button></span>`).join("")}
         </div>
-        <div style="color:var(--text-faint);font-size:11.5px">
-          Smart corrections run as you type and always offer Undo. Nothing is sent automatically — ever.
+        <div style="color:var(--text-secondary);font-size:11.5px">
+          Smart corrections run as you type and always offer Undo. Nothing is sent automatically, ever.
         </div>
       </div>
       <div class="modal-foot">
@@ -774,14 +789,14 @@ function wireCompose() {
   if (from) from.addEventListener("change", () => { composeState.from = from.value; });
 }
 
-/* templates with smart fields {{token}} */
+/* templates with smart fields */
 function insertTemplate(tpl) {
   const prev = composeState.body;
   composeState.body = tpl.text;
   composeState.fields = {};
   if (!composeState.subject) composeState.subject = tpl.name;
   renderCompose();
-  toast(`Template "${tpl.name}" — fill the smart fields`, () => {
+  toast(`Template "${tpl.name}" loaded. Fill the smart fields.`, () => {
     composeState.body = prev; renderCompose(); toast("Template removed");
   });
   logAction(`Template used: ${tpl.name}`);
@@ -794,7 +809,7 @@ function renderFieldBar() {
   const vals = composeState.fields || {};
   bar.innerHTML = `
     <div class="card card-pad" style="padding:12px 14px">
-      <div style="font-size:11px;font-weight:700;color:var(--text-faint);letter-spacing:0.08em;margin-bottom:8px">SMART FIELDS</div>
+      <div style="font-size:11px;font-weight:700;color:var(--text-secondary);margin-bottom:8px">Smart fields</div>
       <div class="input-row" style="flex-wrap:wrap">
         ${tokens.map((t) => `
           <div class="field" style="flex:1;min-width:140px">
@@ -813,7 +828,7 @@ function openSchedule() {
       <div class="modal-head"><h2>Schedule send</h2>
         <button class="icon-btn" data-act="close-sched" aria-label="Close">${icon("x")}</button></div>
       <div class="modal-body">
-        <p style="color:var(--text-secondary);font-size:13px">Free slots from your calendar. Sending is still yours — Melo only holds the message.</p>
+        <p style="color:var(--text-secondary);font-size:13px">Free slots from your calendar. Sending is still yours; Melo only holds the message.</p>
         ${D.freeSlots.map((slot) => `
           <button class="big-choice" data-act="slot:${encodeURIComponent(slot)}">
             <div class="ic">${icon("clock", 19)}</div>
@@ -839,7 +854,7 @@ function sendMail(scheduled) {
     attachments: cs.chips.map((c) => c.name)
   });
   logAction(scheduled ? `Mail scheduled from ${a.name}` : `Mail sent from ${a.name}`);
-  toast(scheduled ? `Scheduled — held until ${scheduled}` : `Sent from ${a.name}`);
+  toast(scheduled ? `Scheduled, held until ${scheduled}` : `Sent from ${a.name}`);
   composeState = null;
   $("#modal-root").innerHTML = "";
   renderChrome(); renderView();
@@ -861,7 +876,7 @@ function renderDrivePop(query) {
     ${hits.map((f, i) => `
       <button class="pop-item ${i === 0 ? "cur" : ""}" data-act="drive-insert:${encodeURIComponent(f.path)}" role="option">
         ${icon("file", 16)}
-        <span class="pp"><b>${esc(f.path.split("/").pop())}</b><span>${esc(f.path)} · ${esc(f.size)}</span></span>
+        <span class="pp"><b>${esc(f.path.split("/").pop())}</b><span>${esc(f.path)}, ${esc(f.size)}</span></span>
       </button>`).join("")}
   </div>`;
 }
@@ -910,22 +925,22 @@ function snippetScan(body) {
   }
 }
 
-/* AI draft from a few words — button-triggered only */
+/* AI draft from a few words, button-triggered only */
 function genDraft() {
   const input = $("#c-gen");
   const say = (input && input.value.trim()) || "reply politely";
   const s = say.toLowerCase();
   let draft;
   if (/yes|thursday|confirm|ok/.test(s)) {
-    draft = "Hi there,\n\nYes — Thursday works for me. I will bring the updated numbers and we can lock the timeline then.\n\nBest,\nAlex";
+    draft = "Hi there,\n\nYes, Thursday works for me. I will bring the updated numbers and we can lock the timeline then.\n\nBest,\nAlex";
   } else if (/decline|no|sorry|can't|cannot/.test(s)) {
-    draft = "Hi there,\n\nThank you for thinking of me — I will have to pass this time as my plate is full through January. I hope it goes well!\n\nBest,\nAlex";
+    draft = "Hi there,\n\nThank you for thinking of me. I will have to pass this time as my plate is full through January. I hope it goes well!\n\nBest,\nAlex";
   } else if (/deck|file|send|share|attach/.test(s)) {
-    draft = "Hi there,\n\nOf course — sharing the file now. Happy to walk through it together if that helps.\n\nBest,\nAlex";
+    draft = "Hi there,\n\nOf course, sharing the file now. Happy to walk through it together if that helps.\n\nBest,\nAlex";
   } else if (/friday|monday|week|time|reschedule/.test(s)) {
     draft = "Hi there,\n\nCould we move this to Friday? My week is tight, and Friday would let me give this the attention it deserves.\n\nBest,\nAlex";
   } else {
-    draft = `Hi there,\n\nThanks for your note — regarding "${say}", that works for me. I will follow up with details shortly.\n\nBest,\nAlex`;
+    draft = `Hi there,\n\nThanks for your note. Regarding "${say}", that works for me. I will follow up with details shortly.\n\nBest,\nAlex`;
   }
   const body = $("#c-body");
   if (body) {
@@ -933,7 +948,7 @@ function genDraft() {
     body.value = draft; composeState.body = draft;
     renderFieldBar();
   }
-  toast("Drafted from your words — review before sending", () => {
+  toast("Drafted from your words. Review before sending.", () => {
     const b = $("#c-body");
     if (b && composeState.undoBody != null) {
       b.value = composeState.undoBody; composeState.body = b.value;
@@ -960,7 +975,7 @@ function applyTone(tone) {
       .replace(/\bcan't\b/gi, "cannot").replace(/\bwon't\b/gi, "will not").replace(/\bI'll\b/g, "I will");
   }
   body.value = out; composeState.body = out;
-  toast(`Rewritten · ${tone}`, () => { body.value = prev; composeState.body = prev; toast("Rewrite undone"); });
+  toast(`Rewritten, ${tone}`, () => { body.value = prev; composeState.body = prev; toast("Rewrite undone"); });
   logAction(`Tone rewrite: ${tone}`);
 }
 
@@ -969,7 +984,7 @@ let recog = null;
 function toggleMic(btn) {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) {
-    toast("Voice typing needs Chrome/Edge — or connect Wispr Flow in Settings");
+    toast("Voice typing needs Chrome or Edge, or connect Wispr Flow in Settings");
     return;
   }
   if (recog) { recog.stop(); return; }
@@ -991,12 +1006,12 @@ function toggleMic(btn) {
   try {
     recog.start();
     btn.classList.add("live");
-    toast("Listening… speak naturally");
+    toast("Listening. Speak naturally.");
   } catch (e) { recog = null; }
 }
 
 /* ================================================================
-   READER · NOTIFICATIONS · HELP · ONBOARDING
+   READER, NOTIFICATIONS, HELP, ONBOARDING
    ================================================================ */
 function openReader(id) {
   const e = D.emails.find((x) => x.id === id);
@@ -1014,13 +1029,13 @@ function openReader(id) {
         <div class="reader-meta">
           <div class="avatar" style="background:${a.hue}">${esc(e.fromName.slice(0, 1).toUpperCase())}</div>
           <div style="flex:1">
-            <b>${esc(e.fromName)}</b> <span style="color:var(--text-faint)">&lt;${esc(e.fromEmail)}&gt;</span>
+            <b>${esc(e.fromName)}</b> <span style="color:var(--text-secondary)">&lt;${esc(e.fromEmail)}&gt;</span>
             <div style="margin-top:3px;display:flex;gap:7px">
               <span class="acc-chip"><span class="adot" style="background:${a.hue}"></span>${esc(a.name)}</span>
               <span class="acc-chip"><span class="adot" style="background:${hue}"></span>${esc(cat(e.category).name)}</span>
             </div>
           </div>
-          <div class="mono" style="color:var(--text-faint)">${esc(e.day)} · ${esc(e.time)}</div>
+          <div class="mono" style="color:var(--text-secondary)">${esc(e.day)}, ${esc(e.time)}</div>
         </div>
         <div class="reader-body">${esc(e.body)}</div>
         ${e.attachments && e.attachments.length ? `
@@ -1045,7 +1060,7 @@ function openBell() {
         <button class="icon-btn" data-act="close-modal" aria-label="Close">${icon("x")}</button></div>
       <div class="modal-body">
         <div class="err-card" style="background:var(--accent-soft);border-color:var(--accent)">
-          ${icon("alert")}<div class="msg"><b style="color:var(--accent-strong)">2 items need you before 5 PM</b>
+          ${icon("alert")}<div class="msg"><b style="color:var(--accent-ink)">2 items need you before 5 PM</b>
           <span>Propel sign-off and the CS401 proposal.</span></div>
         </div>
         <div class="err-card" style="background:var(--warn-soft);border-color:var(--warn)">
@@ -1090,7 +1105,7 @@ function renderOnboarding() {
   let body = "", foot = "";
   if (step === "welcome") {
     body = `
-      <h2 style="font-size:22px;letter-spacing:-0.4px">Good morning. This is Melo.</h2>
+      <h2 style="font-size:22px;letter-spacing:-0.015em">Good morning. This is Melo.</h2>
       <p style="color:var(--text-secondary)">One calm place for every inbox. The morning brief shows what needs you, the tints show what kind of mail it is, and the AI stays out of your way until you ask.</p>`;
   } else if (step === "accounts") {
     body = `
@@ -1099,21 +1114,21 @@ function renderOnboarding() {
       ${D.accounts.map((a) => `
         <div class="big-choice on">
           <div class="ic" style="background:${rgba(a.hue, 0.16)};color:${a.hue}">${icon("mail")}</div>
-          <div><b>${esc(a.name)}</b><span>${esc(a.email)} · ${esc(a.provider)}</span></div>
+          <div><b>${esc(a.name)}</b><span>${esc(a.email)}, ${esc(a.provider)}</span></div>
         </div>`).join("")}`;
   } else if (step === "ai") {
     body = `
       <h2 style="font-size:19px">Add Melo AI? (optional)</h2>
-      <p style="color:var(--text-secondary);font-size:13px">Drafting, sorting and nudges — always on a button, never inline. The model runs on your device.</p>
+      <p style="color:var(--text-secondary);font-size:13px">Drafting, sorting and nudges, always on a button, never inline. The model runs on your device.</p>
       <div class="big-choice ${S.aiOn ? "on" : ""}" data-act="ai">
         <div class="ic">${icon("sparkle")}</div>
-        <div style="flex:1"><b>Turn Melo AI on</b><span>Off is fine — everything else still works.</span></div>
+        <div style="flex:1"><b>Turn Melo AI on</b><span>Off is fine, everything else still works.</span></div>
         <div class="switch ${S.aiOn ? "on" : ""}" aria-hidden="true"></div>
       </div>
       <div class="big-choice">
         <div class="ic">${icon("drive")}</div>
         <div style="flex:1"><b>Download the local model</b>
-          <span>${S.modelState === "ready" ? "Ready — runs on-device." : "About 1.2 GB. You can also use demo mode."}</span>
+          <span>${S.modelState === "ready" ? "Ready, runs on-device." : "About 1.2 GB. You can also use demo mode."}</span>
           ${S.modelState === "downloading" ? `<div class="progress" style="margin-top:8px"><i style="width:${S.modelProgress}%"></i></div>` : ""}
         </div>
         ${S.modelState === "none" ? `<button class="btn btn-primary btn-sm" data-act="dl-model">Download</button>` : ""}
@@ -1121,9 +1136,9 @@ function renderOnboarding() {
   } else {
     body = `
       <h2 style="font-size:19px">Make the tints yours</h2>
-      <p style="color:var(--text-secondary);font-size:13px">Category colours are how your eye sorts mail before reading a word. Change them any time in Settings → Colour rules.</p>
+      <p style="color:var(--text-secondary);font-size:13px">Category colours are how your eye sorts mail before reading a word. Change them any time in Settings, under Colour rules.</p>
       <div class="chips">
-        ${D.categories.map((c) => `<span class="chip" style="background:${rgba(catHue(c.id), 0.18)};color:${isDark() ? shade(catHue(c.id), 45) : shade(catHue(c.id), -30)}">
+        ${D.categories.map((c) => `<span class="chip" style="background:${rgba(catHue(c.id), 0.18)};color:${tagColor(catHue(c.id))}">
           <span class="adot" style="width:9px;height:9px;border-radius:50%;background:${catHue(c.id)}"></span>${esc(c.name)}</span>`).join("")}
       </div>`;
   }
@@ -1169,6 +1184,8 @@ document.addEventListener("click", (ev) => {
   if (act.startsWith("cat:")) { S.cat = act.slice(4); save(); renderChrome(); renderView(); return; }
   if (act === "clear-search") { S.q = ""; save(); renderChrome(); renderView(); return; }
   if (act === "toggle-sidebar") { S.sidebarExpanded = !S.sidebarExpanded; save(); renderChrome(); return; }
+  if (act === "cal-prev") { S.calOffset = (S.calOffset || 0) - 1; save(); renderChrome(); return; }
+  if (act === "cal-next") { S.calOffset = (S.calOffset || 0) + 1; save(); renderChrome(); return; }
 
   /* rows */
   if (act.startsWith("open:")) { openReader(act.slice(5)); return; }
@@ -1191,7 +1208,7 @@ document.addEventListener("click", (ev) => {
     const e = D.emails.find((x) => x.id === act.slice(5));
     if (e) { e.folder = "archive"; e.flagged = false; logAction(`Marked done: ${e.subject}`); }
     renderChrome(); renderView();
-    toast("Done — archived");
+    toast("Done, archived");
     return;
   }
   if (act.startsWith("later:")) {
@@ -1210,13 +1227,13 @@ document.addEventListener("click", (ev) => {
     return;
   }
   if (act === "review-drafts") { setRoute("folder:drafts"); return; }
-  if (act === "dismiss-nudge") { toast("Nudge hidden — it stays in Radar"); return; }
+  if (act === "dismiss-nudge") { toast("Nudge hidden. It stays in Radar."); return; }
 
   /* chrome */
   if (act === "compose") { openCompose(); return; }
   if (act === "theme") { S.theme = isDark() ? "light" : "dark"; save(); renderChrome(); renderView(); return; }
   if (act.startsWith("set-theme:")) { S.theme = act.slice(10); save(); renderChrome(); renderView(); return; }
-  if (act === "ai") { S.aiOn = !S.aiOn; save(); renderChrome(); renderView(); toast(S.aiOn ? "Melo AI on — buttons only, never inline" : "Melo AI off"); return; }
+  if (act === "ai") { S.aiOn = !S.aiOn; save(); renderChrome(); renderView(); toast(S.aiOn ? "Melo AI on, buttons only, never inline" : "Melo AI off"); return; }
   if (act === "bell") { openBell(); return; }
   if (act === "help") { openHelp(); return; }
   if (act === "close-modal" || act === "close-modal-bg") {
@@ -1300,7 +1317,7 @@ document.addEventListener("click", (ev) => {
   if (act.startsWith("tone:")) { applyTone(act.slice(5)); return; }
   if (act === "mic") { toggleMic(t); return; }
   if (act === "snips") {
-    toast(`Snippets: ${Object.keys(D.snippets).join("  ")} — type one in the message`);
+    toast(`Snippets: ${Object.keys(D.snippets).join("  ")}. Type one in the message.`);
     return;
   }
   if (act === "drive-pick-open") {
@@ -1345,7 +1362,11 @@ document.addEventListener("click", (ev) => {
     save(); renderChrome(); renderView();
     return;
   }
-  if (act === "add-acct") { toast("Account connect is simulated in this prototype"); return; }
+  if (act === "add-acct") {
+    // TODO: real OAuth connect flow for additional accounts
+    toast("Adding accounts is coming soon in this prototype");
+    return;
+  }
   if (act === "dl-model") {
     if (S.modelState !== "none") return;
     S.modelState = "downloading"; S.modelProgress = 0;
@@ -1356,7 +1377,7 @@ document.addEventListener("click", (ev) => {
       if (S.modelProgress >= 100) {
         clearInterval(iv);
         S.modelState = "ready"; save(); renderView();
-        toast("Local model ready — it runs on your device");
+        toast("Local model ready. It runs on your device.");
         logAction("Local model downloaded");
       }
     }, 260);
@@ -1366,17 +1387,17 @@ document.addEventListener("click", (ev) => {
     toast("Asking the browser for WebLLM…");
     Agent.initWebLLM((p) => {
       const pct = Math.round((p.progress || 0) * 100);
-      if (pct % 25 === 0) toast(`WebLLM loading… ${pct}%`);
+      if (pct % 25 === 0) toast(`WebLLM loading, ${pct}%`);
     }).then((res) => {
-      if (res.ok) { S.modelState = "ready"; toast("WebLLM ready — on-device"); }
-      else toast("WebLLM needs internet + WebGPU — demo rules kept you covered");
+      if (res.ok) { S.modelState = "ready"; toast("WebLLM ready, on-device"); }
+      else toast("WebLLM needs internet and WebGPU. Demo rules kept you covered.");
       save(); renderView();
     });
     return;
   }
   if (act === "connect-wispr") {
     S.wispr = "connected"; save(); renderView();
-    toast("Wispr Flow connected — snippets and dictionary are synced");
+    toast("Wispr Flow connected. Snippets and dictionary are synced.");
     logAction("Wispr Flow connector enabled");
     return;
   }
@@ -1404,7 +1425,7 @@ document.addEventListener("click", (ev) => {
   if (act === "onb-skip" || act === "onb-finish") {
     S.onboarded = true; save();
     $("#onb-root").innerHTML = "";
-    if (act === "onb-finish") toast("You are all set — welcome to Melo");
+    if (act === "onb-finish") toast("You are all set. Welcome to Melo.");
     return;
   }
 });
@@ -1438,6 +1459,7 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape") {
     if ($("#onb-root").innerHTML) return;
     const s = $("#sched-overlay"); if (s) { s.remove(); return; }
+    const tp = $("#tpl-overlay"); if (tp) { tp.remove(); return; }
     $("#modal-root").innerHTML = "";
     return;
   }
@@ -1501,4 +1523,4 @@ function render() {
 }
 render();
 if (!S.onboarded) openOnboarding();
-else toast("Welcome back — things need you today");
+else toast("Welcome back. Things need you today.");

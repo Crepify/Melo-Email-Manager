@@ -203,8 +203,8 @@ export const Agent = {
   },
 
   statusLabel() {
-    if (this.mode === "webllm") return { cls: "ok", text: "On-device · WebLLM" };
-    if (this.mode === "ollama") return { cls: "ok", text: "On-device · Ollama" };
-    return { cls: "off", text: "Demo mode · no model" };
+    if (this.mode === "webllm") return { cls: "ok", text: "On-device (WebLLM)" };
+    if (this.mode === "ollama") return { cls: "ok", text: "On-device (Ollama)" };
+    return { cls: "off", text: "Demo mode, no model" };
   },
 };
