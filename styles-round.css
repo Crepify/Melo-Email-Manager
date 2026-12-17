@@ -390,3 +390,28 @@
   .nudge { flex-wrap: wrap; }
   .modal { max-height: 92vh; }
 }
+
+
+/* ---- apple-design polish (skills review 002: A1 exits, A2 press, A4 origin, A5 a11y) ---- */
+.overlay > .modal { animation: modalIn 240ms var(--spring); }
+@keyframes modalIn { from { opacity: 0; transform: translateY(12px) scale(0.975); } }
+.overlay.out { opacity: 0; transition: opacity 180ms ease; }
+.overlay.out > .modal { transform: translateY(6px) scale(0.985); transition: transform 180ms ease; }
+.pop.out { opacity: 0; transform: translateY(5px) scale(0.97); transition: opacity 150ms ease, transform 150ms ease; }
+.btn:active, .pill:active, .icon-btn:active, .ctool:active, .seg button:active,
+.sb-compose:active, .folder-item:active, .sb-user:active, .sb-acct:active, .star-btn:active,
+.big-choice:active, .fab:active, .sb-toggle:active, .swatch:active {
+  transition-duration: 100ms;
+  transition-timing-function: ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .overlay > .modal { animation: none; }
+  .overlay, .overlay > .modal, .toast, .pop { transition: opacity 150ms ease !important; transform: none !important; animation: none !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .topbar, .sidebar { backdrop-filter: none !important; }
+  .overlay { backdrop-filter: none !important; background: rgba(23, 32, 48, 0.55); }
+}
+@media (prefers-contrast: more) {
+  .card, .topbar, .sidebar, .mrow { border-color: var(--text-secondary) !important; border-width: 2px; }
+}

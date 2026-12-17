@@ -1,3 +1,0 @@
-0000000000000000000000000000000000000000 4de5c2577159b4f19bb22577b08d7aad09aa8727 Melo <melo-build@local> 1797492144 +0000	commit (initial): Melo v3.5 Daylight Round — prototype, strategy docs, smoke tests
-4de5c2577159b4f19bb22577b08d7aad09aa8727 4de5c2577159b4f19bb22577b08d7aad09aa8727 user <user@e2b.local> 1797492144 +0000	Branch: renamed refs/heads/master to refs/heads/main
-4de5c2577159b4f19bb22577b08d7aad09aa8727 a1cc43ccfa1db8dd54590a90b3cfdd69c72b7221 Arena Agent <agent@arena.local> 1797495195 +0000	commit: Audit 001 fix pass: findings 1-11 (contrast AA, tap targets, real calendar paging, honest stats/placeholders, one sparkle, quiet copy) + tell trims + measured type mechanics

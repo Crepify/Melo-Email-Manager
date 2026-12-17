@@ -143,6 +143,50 @@ function logAction(what) {
   S.log = S.log.slice(0, 24); save();
 }
 
+/* ---- animated exits + anchored overlays (apple-design A1/A4) ---- */
+function dismissOverlay(target) {
+  const el = typeof target === "string" ? $(target) : target;
+  if (!el) return;
+  el.classList.add("out");
+  setTimeout(() => el.remove(), 170);
+}
+function closeModalAnimated() {
+  const root = $("#modal-root");
+  if (!root) return;
+  if (!root.firstChild) return;
+  root.querySelectorAll(".overlay").forEach((o) => o.classList.add("out"));
+  setTimeout(() => { root.innerHTML = ""; }, 190);
+}
+function anchorModal() {
+  const trig = window.__meloLastTrigger;
+  let ox = "50%", oy = "55%";
+  if (trig && trig.getBoundingClientRect) {
+    const r = trig.getBoundingClientRect();
+    if (r.width) {
+      ox = Math.max(2, Math.min(98, ((r.left + r.width / 2) / window.innerWidth) * 100)).toFixed(1) + "%";
+      oy = Math.max(2, Math.min(98, ((r.top + r.height / 2) / window.innerHeight) * 100)).toFixed(1) + "%";
+    }
+  }
+  $$("#modal-root .overlay > .modal").forEach((m) => { m.style.transformOrigin = ox + " " + oy; });
+}
+/* ---- runtime visual guard (gstack B1: catch layout issues jsdom cannot) ---- */
+function visualGuard() {
+  try {
+    const issues = [];
+    document.querySelectorAll(".sidebar, .topbar, .view-inner, .stats, .set-row, .needs").forEach((el) => {
+      if (el.scrollWidth > el.clientWidth + 2 && el.clientWidth > 0) issues.push("overflow-x in ." + (el.className || "?"));
+    });
+    document.querySelectorAll("button, a").forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.height > 0 && (r.width < 40 || r.height < 40) &&
+          !el.classList.contains("swatch") && !el.classList.contains("x")) {
+        issues.push("small target " + (el.className || el.tagName) + " " + Math.round(r.width) + "x" + Math.round(r.height));
+      }
+    });
+    if (issues.length) console.warn("[melo visual guard]", issues.slice(0, 12));
+  } catch (e) {}
+}
+
 /* ---------------- data access ---------------- */
 function mailList() {
   let list = D.emails.slice();
@@ -856,7 +900,7 @@ function sendMail(scheduled) {
   logAction(scheduled ? `Mail scheduled from ${a.name}` : `Mail sent from ${a.name}`);
   toast(scheduled ? `Scheduled, held until ${scheduled}` : `Sent from ${a.name}`);
   composeState = null;
-  $("#modal-root").innerHTML = "";
+  closeModalAnimated();
   renderChrome(); renderView();
 }
 
@@ -1173,6 +1217,8 @@ document.addEventListener("click", (ev) => {
   const t = ev.target.closest("[data-act]");
   if (!t) return;
   const act = t.dataset.act;
+  window.__meloLastTrigger = t;
+  setTimeout(anchorModal, 0);
 
   if (act.startsWith("nav:")) { setRoute(act.slice(4)); return; }
   if (act.startsWith("acct:")) {
@@ -1221,7 +1267,7 @@ document.addEventListener("click", (ev) => {
   if (act.startsWith("archive:")) {
     const e = D.emails.find((x) => x.id === act.slice(8));
     if (e) e.folder = "archive";
-    $("#modal-root").innerHTML = "";
+    closeModalAnimated();
     renderChrome(); renderView();
     toast("Archived");
     return;
@@ -1238,15 +1284,15 @@ document.addEventListener("click", (ev) => {
   if (act === "help") { openHelp(); return; }
   if (act === "close-modal" || act === "close-modal-bg") {
     if (act === "close-modal-bg" && ev.target !== t) return;
-    $("#modal-root").innerHTML = "";
+    closeModalAnimated();
     return;
   }
   if (act === "close-sched") {
-    const o = $("#sched-overlay"); if (o) o.remove();
+    dismissOverlay("#sched-overlay");
     return;
   }
   if (act === "close-sched-bg") {
-    if (ev.target === t) { const o = $("#sched-overlay"); if (o) o.remove(); }
+    if (ev.target === t) { dismissOverlay("#sched-overlay"); }
     return;
   }
   if (act.startsWith("collapse:")) {
@@ -1271,7 +1317,7 @@ document.addEventListener("click", (ev) => {
   if (act === "send-mail") { sendMail(null); return; }
   if (act === "save-draft") {
     logAction("Draft saved");
-    $("#modal-root").innerHTML = ""; composeState = null;
+    closeModalAnimated(); composeState = null;
     toast("Draft saved");
     return;
   }
@@ -1282,11 +1328,11 @@ document.addEventListener("click", (ev) => {
     return;
   }
   if (act === "close-tpl") {
-    const o = $("#tpl-overlay"); if (o) o.remove();
+    dismissOverlay("#tpl-overlay");
     return;
   }
   if (act === "close-tpl-bg") {
-    if (ev.target === t) { const o = $("#tpl-overlay"); if (o) o.remove(); }
+    if (ev.target === t) { dismissOverlay("#tpl-overlay"); }
     return;
   }
   if (act === "tpl-open") {
@@ -1309,7 +1355,7 @@ document.addEventListener("click", (ev) => {
   }
   if (act.startsWith("tpl-use:")) {
     const tp = D.templates.find((x) => x.id === act.slice(8));
-    const o = $("#tpl-overlay"); if (o) o.remove();
+    dismissOverlay("#tpl-overlay");
     if (tp) insertTemplate(tp);
     return;
   }
@@ -1458,9 +1504,9 @@ document.addEventListener("keydown", (ev) => {
   const typing = tag === "input" || tag === "textarea" || tag === "select";
   if (ev.key === "Escape") {
     if ($("#onb-root").innerHTML) return;
-    const s = $("#sched-overlay"); if (s) { s.remove(); return; }
-    const tp = $("#tpl-overlay"); if (tp) { tp.remove(); return; }
-    $("#modal-root").innerHTML = "";
+    if ($("#sched-overlay")) { dismissOverlay("#sched-overlay"); return; }
+    if ($("#tpl-overlay")) { dismissOverlay("#tpl-overlay"); return; }
+    closeModalAnimated();
     return;
   }
   if (typing || ev.metaKey || ev.ctrlKey || ev.altKey) return;
@@ -1520,6 +1566,7 @@ document.addEventListener("keydown", (ev) => {
 function render() {
   renderChrome();
   renderView();
+  visualGuard();
 }
 render();
 if (!S.onboarded) openOnboarding();

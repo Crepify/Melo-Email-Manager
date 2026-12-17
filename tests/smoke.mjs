@@ -33,6 +33,21 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* --- boot assertions --- */
 check("data loaded (MELO_DATA)", !!window.MELO_DATA && window.MELO_DATA.emails.length > 10);
+(() => {
+  const req = ["id","accountId","folder","category","fromName","fromEmail","subject","preview","body","time","day","unread","starred","flagged","attachments"];
+  const ids = new Set();
+  let ok = true, msg = "";
+  for (const e of window.MELO_DATA.emails) {
+    for (const k of req) if (!(k in e)) { ok = false; msg = "email " + (e.id || "?") + " missing " + k; }
+    if (ids.has(e.id)) { ok = false; msg = "duplicate id " + e.id; }
+    ids.add(e.id);
+    if (!window.MELO_DATA.accounts.some((a) => a.id === e.accountId)) { ok = false; msg = "unknown account " + e.accountId; }
+  }
+  for (const w of window.MELO_DATA.watchlist || []) if (!ids.has(w)) { ok = false; msg = "watchlist id " + w + " not found"; }
+  for (const t of window.MELO_DATA.templates || []) if (!/\{\{\w+\}\}/.test(t.text)) { ok = false; msg = "template " + t.id + " has no smart fields"; }
+  check("data contract (keys, unique ids, accounts, watchlist, templates)", ok);
+  if (!ok) console.log("   -> " + msg);
+})();
 check("sidebar rendered", (q("#sidebar").innerHTML || "").length > 500);
 check("sidebar shows Compose", (q("#sidebar").innerHTML || "").includes("Compose"));
 check("sidebar shows folders", (q("#sidebar").innerHTML || "").includes("Deleted"));
@@ -55,6 +70,7 @@ clickAct("gen-draft");
 check("ai draft fills body", (q("#c-body") ? q("#c-body").value.length > 20 : false) || (q("#modal-root").innerHTML || "").includes("New message"));
 clickAct("drive-pick-open");
 clickAct("close-modal");
+await wait(230);
 check("composer closes", (q("#modal-root").innerHTML || "") === "");
 
 clickAct("nav:settings");
