@@ -1,0 +1,13 @@
+{
+  "name": "melo-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Melo — human-first email client (desktop packaging)",
+  "scripts": {
+    "tauri": "tauri",
+    "pack": "node scripts/pack.mjs"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
