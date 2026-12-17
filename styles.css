@@ -628,3 +628,23 @@ input[type="color"] {
     animation-iteration-count: 1 !important;
   }
 }
+
+/* ===== Fix: native select legibility (compose From) — white-on-white on some Linux themes ===== */
+html { color-scheme: light; }
+html[data-theme="dark"] { color-scheme: dark; }
+select {
+  appearance: none;
+  background: var(--panel) !important;
+  color: var(--ink-1) !important;
+  border: 1px solid var(--line-1);
+  border-radius: 12px;
+  padding: 8px 30px 8px 12px;
+  font: 500 13px/1.2 var(--font-sans);
+  background-image: linear-gradient(45deg, transparent 50%, var(--ink-3) 50%), linear-gradient(135deg, var(--ink-3) 50%, transparent 50%);
+  background-position: calc(100% - 15px) 52%, calc(100% - 10px) 52%;
+  background-size: 5px 5px;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+select option { background: var(--panel); color: var(--ink-1); }
+select:focus-visible { outline: none; border-color: var(--blue); box-shadow: 0 0 0 2px rgba(91,138,245,.25); }
