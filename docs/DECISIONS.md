@@ -61,3 +61,8 @@ visual points, and mockup sign-off before visual builds.
 Audit findings are presented with severities; the owner picks the fix scope
 (ask_user). Never fix un-approved findings. Mockup sign-off before major visual
 work.
+
+## D13 · A3 materials pass (2026-12-13)
+Frosted translucent topbar/sidebar with content scrolling under (apple-design
+§12) approved via generated mockup sign-off (images/materials-mockup.jpg,
+option 1 of 2). Layout, colours and all features unchanged.

@@ -415,3 +415,29 @@
 @media (prefers-contrast: more) {
   .card, .topbar, .sidebar, .mrow { border-color: var(--text-secondary) !important; border-width: 2px; }
 }
+
+/* ---- A3 materials pass (mockup signed off 2026-12-13): frosted chrome ----
+   Content scrolls under translucent bars; blur conveys hierarchy (apple §12).
+   Light-on-light stacking avoided: chips keep solid fills over the frosted bar. */
+.main { overflow-y: auto; }
+.view { overflow: visible; }
+.topbar {
+  position: sticky; top: 14px; z-index: 30;
+  background: rgba(251, 252, 254, 0.72);
+  backdrop-filter: blur(22px) saturate(180%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+}
+[data-theme="dark"] .topbar { background: rgba(33, 39, 50, 0.66); }
+.topbar .pill { background: var(--bg-surface); }
+.topbar .pill.on { background: var(--pill-bg); }
+.topbar .tb-search-wrap { background: var(--bg-soft); }
+.sidebar {
+  background: rgba(251, 252, 254, 0.78);
+  backdrop-filter: blur(26px) saturate(160%);
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 12px, #000 calc(100% - 16px), transparent 100%);
+}
+[data-theme="dark"] .sidebar { background: rgba(30, 36, 47, 0.72); }
+@media (prefers-reduced-transparency: reduce) {
+  .topbar, .sidebar { background: var(--bg-surface) !important; mask-image: none !important; }
+}

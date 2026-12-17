@@ -32,3 +32,4 @@ exactly what this map prevents.
 | Loading / empty / error states | QA §9 (search gibberish → empty; retry-sync → error card) |
 | Reduced motion / transparency / contrast queries | QA §7 (OS settings) |
 | Exit animations (modal/pop ~150-190ms) | smoke close checks (with waits); QA §4 |
+| Frosted chrome (topbar/sidebar materials, content scrolls under) | QA §3/§6 visual; prefers-reduced-transparency falls back to solid |
