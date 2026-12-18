@@ -81,6 +81,10 @@ impl Core {
             "microsoft_ready": !self.config.microsoft_client_id.is_empty(),
             "ai_provider": self.config.ai_provider,
             "ollama_url": self.config.ollama_url,
+            "ollama_model": self.config.ollama_model,
+            "cloud_base_url": self.config.cloud_base_url,
+            "cloud_model": self.config.cloud_model,
+            "has_cloud_key": !self.creds.cloud_api_key.is_empty(),
         }))
     }
 }

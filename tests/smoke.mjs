@@ -2,7 +2,7 @@
 import { JSDOM } from "jsdom";
 import fs from "fs";
 
-const BASE = "/home/user/melo-prototype/";
+const BASE = new URL("../", import.meta.url).pathname;
 const html = fs.readFileSync(BASE + "index.html", "utf8")
   .replace('<script src="data.js"></script>', "")
   .replace('<script type="module" src="app.js"></script>', "");

@@ -27,14 +27,30 @@ pub fn complete(
     }
 }
 
-fn ollama_complete(url: &str, model: &str, messages: Vec<AiMessage>) -> CoreResult<String> {
-    let body = json!({ "model": model, "stream": false, "messages": messages });
-    let resp = ureq::post(&format!("{}/api/chat", url.trim_end_matches('/')))
+fn post_json(req: ureq::Request, body: &Value, ctx: &str) -> CoreResult<Value> {
+    let resp = match req
+        .timeout(std::time::Duration::from_secs(45))
         .set("Content-Type", "application/json")
         .send_string(&body.to_string())
-        .map_err(|e| CoreError::Ai(format!("ollama (is it running?): {e}")))?;
-    let v: Value = resp.into_string().map_err(|e| CoreError::Ai(e.to_string()))?
-        .parse().map_err(|e: serde_json::Error| CoreError::Ai(e.to_string()))?;
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) => {
+            let detail = r.into_string().unwrap_or_default();
+            return Err(CoreError::Ai(format!("{ctx} HTTP {code}: {}", detail.chars().take(240).collect::<String>())));
+        }
+        Err(e) => return Err(CoreError::Ai(format!("{ctx}: {e}"))),
+    };
+    let text = resp.into_string().map_err(|e| CoreError::Ai(e.to_string()))?;
+    serde_json::from_str(&text).map_err(|e| CoreError::Ai(format!("{ctx} json: {e}")))
+}
+
+fn ollama_complete(url: &str, model: &str, messages: Vec<AiMessage>) -> CoreResult<String> {
+    let body = json!({ "model": model, "stream": false, "messages": messages });
+    let v = post_json(
+        ureq::post(&format!("{}/api/chat", url.trim_end_matches('/'))),
+        &body,
+        "ollama (is it running?)",
+    )?;
     Ok(v["message"]["content"].as_str().unwrap_or("").to_string())
 }
 
@@ -43,14 +59,12 @@ fn openai_complete(base_url: &str, model: &str, api_key: &str, messages: Vec<AiM
         return Err(CoreError::Ai("no cloud API key — add one in Settings".into()));
     }
     let base = if base_url.is_empty() { "https://api.openai.com/v1" } else { base_url.trim_end_matches('/') };
-    let body = json!({ "model": model, "messages": messages });
-    let resp = ureq::post(&format!("{base}/chat/completions"))
-        .set("Content-Type", "application/json")
-        .set("Authorization", &format!("Bearer {api_key}"))
-        .send_string(&body.to_string())
-        .map_err(|e| CoreError::Ai(format!("cloud: {e}")))?;
-    let v: Value = resp.into_string().map_err(|e| CoreError::Ai(e.to_string()))?
-        .parse().map_err(|e: serde_json::Error| CoreError::Ai(e.to_string()))?;
+    let body = json!({ "model": if model.is_empty() { "gpt-4o-mini" } else { model }, "messages": messages });
+    let v = post_json(
+        ureq::post(&format!("{base}/chat/completions")).set("Authorization", &format!("Bearer {api_key}")),
+        &body,
+        "cloud",
+    )?;
     Ok(v["choices"][0]["message"]["content"].as_str().unwrap_or("").to_string())
 }
 
@@ -69,18 +83,32 @@ fn anthropic_complete(model: &str, api_key: &str, messages: Vec<AiMessage>) -> C
     if let Some(s) = sys.first() {
         body["system"] = json!(s.content);
     }
-    let resp = ureq::post("https://api.anthropic.com/v1/messages")
-        .set("Content-Type", "application/json")
-        .set("x-api-key", api_key)
-        .set("anthropic-version", "2023-06-01")
-        .send_string(&body.to_string())
-        .map_err(|e| CoreError::Ai(format!("anthropic: {e}")))?;
-    let v: Value = resp.into_string().map_err(|e| CoreError::Ai(e.to_string()))?
-        .parse().map_err(|e: serde_json::Error| CoreError::Ai(e.to_string()))?;
+    let v = post_json(
+        ureq::post("https://api.anthropic.com/v1/messages")
+            .set("x-api-key", api_key)
+            .set("anthropic-version", "2023-06-01"),
+        &body,
+        "anthropic",
+    )?;
     Ok(v["content"][0]["text"].as_str().unwrap_or("").to_string())
 }
 
-/// Health probe for the Settings screen.
+/// Health probe + installed models for the Settings screen.
+pub fn ollama_models(url: &str) -> Vec<String> {
+    let Ok(resp) = ureq::get(&format!("{}/api/tags", url.trim_end_matches('/')))
+        .timeout(std::time::Duration::from_secs(3))
+        .call()
+    else {
+        return Vec::new();
+    };
+    let Ok(text) = resp.into_string() else { return Vec::new() };
+    let Ok(v) = serde_json::from_str::<Value>(&text) else { return Vec::new() };
+    v["models"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(|m| m["name"].as_str().map(String::from)).collect())
+        .unwrap_or_default()
+}
+
 pub fn ollama_alive(url: &str) -> bool {
     ureq::get(&format!("{}/api/tags", url.trim_end_matches('/')))
         .timeout(std::time::Duration::from_secs(3))
