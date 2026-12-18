@@ -122,10 +122,30 @@ fn resolve_remote_folder(state: &State<'_, AppCore>, account_id: i64, canonical:
     Ok(if remote.is_empty() { canonical.to_string() } else { remote })
 }
 
+/// App version as shipped — read from tauri.conf.json (the field the release
+/// pipeline bumps), falling back to the crate version.
+fn app_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        serde_json::from_str::<serde_json::Value>(include_str!("../tauri.conf.json"))
+            .ok()
+            .and_then(|c| c.get("version").and_then(|v| v.as_str()).map(str::to_string))
+            .unwrap_or_else(|| "0.0.0".to_string())
+    })
+    .as_str()
+}
+
 #[tauri::command(rename_all = "snake_case")]
 fn core_status(state: State<'_, AppCore>) -> CmdResult<serde_json::Value> {
     let core = state.inner.lock().unwrap();
-    map(core.status())
+    let mut v = map(core.status())?;
+    if let Some(obj) = v.as_object_mut() {
+        obj.insert(
+            "version".to_string(),
+            serde_json::Value::String(app_version().to_string()),
+        );
+    }
+    Ok(v)
 }
 
 #[tauri::command(rename_all = "snake_case")]

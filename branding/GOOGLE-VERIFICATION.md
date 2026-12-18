@@ -41,10 +41,14 @@ cannot serve an IMAP/SMTP client; this is the same scope used by Thunderbird and
 other desktop mail clients for Gmail over IMAP. Mail is fetched directly to the
 user's device and never touches Melo-operated infrastructure.
 
-**`https://www.googleapis.com/auth/gmail.send` (sensitive):**
-Melo sends mail through Gmail's SMTP servers (XOAUTH2) only when the user
-composes a message and explicitly presses Send. There is no automatic sending,
-no scheduled background sending without user action, and no third-party relay.
+**`gmail.send` — NOT requested (clarification for the data-access review):**
+Melo sends mail through Gmail's SMTP servers (XOAUTH2), which is authorized by
+the full `https://mail.google.com/` scope above — the `gmail.send` scope belongs
+to the Gmail REST API's `messages.send` endpoint, which Melo does not call.
+Sending happens only when the user composes and explicitly presses Send: no
+automatic sending, no scheduled background sending without user action, and no
+third-party relay. Do **not** list `gmail.send` on the Data Access page — the
+app never requests it.
 
 **`openid email profile`:**
 Identifies the signed-in account (email address and display name) so each

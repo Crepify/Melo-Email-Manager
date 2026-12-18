@@ -86,6 +86,53 @@ check("backend offers IMAP app-password add", backendSrc.includes('data-melo-act
 check("no first-run Google sign-in pop-up", !backendSrc.includes("melo_auth_seen") && !fs.readFileSync(BASE + "app.js", "utf8").includes("melo_auth_seen"));
 check("update install is click-only", backendSrc.includes('data-melo-act="install-update"'));
 
+/* --- v0.5.3 fix contracts (source-level) --- */
+check("single connect branch (dead duplicate removed)", (backendSrc.match(/act === "connect-google" \|\| act === "connect-microsoft"\) \{/g) || []).length === 1);
+check("update status node lives in Updates section", backendSrc.includes('<div id="melo-update-status"') && backendSrc.includes("updateStatus(") && backendSrc.indexOf('<div id="melo-update-status"') > backendSrc.indexOf('group-title">Updates'));
+check("kbd chips stay inline inside set-lbl", fs.readFileSync(BASE + "styles.css", "utf8").includes(".set-lbl .kbd"));
+check("version ships from tauri.conf via core_status", mainSrc.includes('include_str!("../tauri.conf.json")') && backendSrc.includes("this.state.version"));
+
+/* --- backend behavior pass (mocked invoke, isolated dom) --- */
+const bdom = new JSDOM("<!doctype html><html><body></body></html>", { url: "http://localhost/", runScripts: "outside-only", pretendToBeVisual: true });
+const bw = bdom.window;
+const bcalls = [];
+const bstate = { accounts: [], google_ready: true, microsoft_ready: false, version: "9.9.9", ai_provider: "ollama", ollama_model: "llama3.2:3b", has_cloud_key: false };
+bw.__TAURI__ = {
+  core: { invoke: async (cmd, args) => {
+    bcalls.push({ cmd, args });
+    if (cmd === "core_status" || cmd === "oauth_wait") return { ...bstate };
+    if (cmd === "update_check") return { version: "9.9.9", current: "0.5.2" };
+    if (cmd === "oauth_begin") return { url: "https://example.test/auth" };
+    return { ...bstate };
+  } },
+  opener: { openUrl: async () => {} },
+};
+bw.render = () => {};
+try {
+  bw.eval(fs.readFileSync(BASE + "backend.js", "utf8"));
+  await wait(40);
+  bw.document.body.innerHTML = bw.MELO.settingsSection();
+  check("version label renders from core_status", (bw.document.body.innerHTML || "").includes("Melo v9.9.9"));
+  bw.document.querySelector('[data-melo-act="connect-google"]').click();
+  await wait(60);
+  check("connect-google actually starts OAuth (dead-branch regression)", bcalls.some((c) => c.cmd === "oauth_begin" && c.args && c.args.provider === "google"));
+  bw.document.querySelector('[data-melo-act="check-update"]').click();
+  await wait(60);
+  const us = (bw.document.getElementById("melo-update-status") || {}).textContent || "";
+  const gs = (bw.document.getElementById("melo-status") || {}).textContent || "";
+  check("update status renders in Updates row, not global status", us.includes("Update available: v9.9.9") && !gs.includes("Update available"));
+  const sel = bw.document.getElementById("melo-ai-provider");
+  sel.value = "openai";
+  sel.dispatchEvent(new bw.Event("change", { bubbles: true }));
+  check("AI hint follows backend to Cloud", bw.document.getElementById("melo-ai-hint").textContent === "Cloud");
+  sel.value = "ollama";
+  sel.dispatchEvent(new bw.Event("change", { bubbles: true }));
+  check("AI hint follows backend back to Ollama model", bw.document.getElementById("melo-ai-hint").textContent.includes("llama3"));
+} catch (e) {
+  errors.push("backend behavior pass THREW: " + (e && e.stack || e));
+  console.log("FAIL  backend behavior pass threw");
+}
+
 /* --- final --- */
 console.log("");
 if (errors.length) {

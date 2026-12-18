@@ -145,7 +145,8 @@
       try {
         this.state = await invoke("core_status");
         this.error = "";
-        if (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion) {
+        if (this.state && this.state.version) this.version = this.state.version;
+        if (!this.version && window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion) {
           try { this.version = await window.__TAURI__.app.getVersion(); } catch (e) {}
         }
       } catch (e) {
@@ -369,6 +370,13 @@
         s.style.color = isError ? "var(--danger)" : "var(--text-secondary)";
       }
     },
+    updateStatus(msg, isError) {
+      const s = this.el("melo-update-status");
+      if (s) {
+        s.textContent = msg || "";
+        s.style.color = isError ? "var(--danger)" : "var(--text-secondary)";
+      }
+    },
 
     async openUrl(url) {
       try {
@@ -470,7 +478,7 @@
             </select>
           </div>
           <details class="disclosure">
-            <summary>Model &amp; credentials <span style="color:var(--text-tertiary);font-size:12px">${escHtml(acc("ai_provider", "ollama") === "ollama" ? acc("ollama_model", "llama3.2:3b") : (acc("cloud_model", "") || "Cloud"))}</span></summary>
+            <summary>Model &amp; credentials <span id="melo-ai-hint" style="color:var(--text-tertiary);font-size:12px">${escHtml(acc("ai_provider", "ollama") === "ollama" ? acc("ollama_model", "llama3.2:3b") : (acc("cloud_model", "") || "Cloud"))}</span></summary>
             <div class="disclosure-body">
               <label class="field-lbl">Ollama URL <input class="input" id="melo-ai-ollama" value="${escHtml(acc("ollama_url", "http://127.0.0.1:11434"))}"></label>
               <label class="field-lbl">Ollama model <input class="input" id="melo-ai-omodel" value="${escHtml(acc("ollama_model", "llama3.2:3b"))}"></label>
@@ -496,6 +504,7 @@
               <button class="btn btn-primary" id="melo-install-btn" data-melo-act="install-update" style="display:none">Install &amp; restart</button>
             </div>
           </div>
+          <div id="melo-update-status" style="padding:0 16px 12px;font-size:12.5px;color:var(--text-secondary)"></div>
         </div>
       </section>`;
     },
@@ -551,7 +560,6 @@ if (act === "ms-setup-save") {
             await this.goLive();
             this.refresh();
           }
-        } else if (act === "connect-google" || act === "connect-microsoft") {
         } else if (act === "connect-google" || act === "connect-microsoft") {
           const provider = act === "connect-google" ? "google" : "microsoft";
           const ready = provider === "google" ? true : !!(this.state && this.state.microsoft_ready);
@@ -621,27 +629,31 @@ if (!ready) {
             this.status(st.has_cloud_key ? `Cloud ready — model ${st.cloud_model}.` : "No cloud API key saved yet.", !st.has_cloud_key);
           }
         } else if (act === "check-update") {
-          this.status("Checking for updates…");
+          this.updateStatus("Checking for updates…");
           let up = null;
           try {
             up = await invoke("update_check");
           } catch (err) {
-            this.status("Could not reach the update server: " + String(err), true);
+            this.updateStatus("Could not reach the update server: " + String(err), true);
             up = null;
           }
           if (up && up.version) {
             this.pendingUpdate = up;
             const btn = this.el("melo-install-btn");
             if (btn) btn.style.display = "";
-            this.status(`Update available: v${up.version} (you have v${up.current}).`);
+            this.updateStatus(`Update available: v${up.version} (you have v${up.current}).`);
           } else if (up === null) {
-            if (!this.el("melo-status").textContent.includes("Could not reach")) {
-              this.status("You are on the latest version.");
+            if (!this.el("melo-update-status").textContent.includes("Could not reach")) {
+              this.updateStatus("You are on the latest version.");
             }
           }
         } else if (act === "install-update") {
-          this.status("Downloading update… Melo restarts when it is ready.");
-          await invoke("update_install");
+          this.updateStatus("Downloading update… Melo restarts when it is ready.");
+          try {
+            await invoke("update_install");
+          } catch (err) {
+            this.updateStatus(String(err), true);
+          }
         }
       } catch (e) {
         this.status(String(e), true);
@@ -664,6 +676,17 @@ if (!ready) {
       if (el) {
         e.preventDefault();
         MELO.handleAct(el);
+      }
+    });
+    document.addEventListener("change", (e) => {
+      if (e.target && e.target.id === "melo-ai-provider") {
+        const hint = MELO.el("melo-ai-hint");
+        if (!hint) return;
+        const o = MELO.el("melo-ai-omodel");
+        const c = MELO.el("melo-ai-cmodel");
+        hint.textContent = e.target.value === "ollama"
+          ? ((o && o.value.trim()) || "llama3.2:3b")
+          : ((c && c.value.trim()) || "Cloud");
       }
     });
     // Boot: real mail only. Zero accounts = honest empty states (no dummy data).
