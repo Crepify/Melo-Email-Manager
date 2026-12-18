@@ -3,6 +3,7 @@ name: Desktop builds
 on:
   push:
     branches: [main]
+    tags: ["v*"]
     paths-ignore: ["docs/**", "anti-slop/**"]
   workflow_dispatch:
 
@@ -24,8 +25,6 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: main
 
       - uses: actions/setup-node@v4
         with:
@@ -53,8 +52,15 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
-          args: --bundles ${{ matrix.bundles }}
+          tagName: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseName: Melo ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
+          releaseBody: "Signed desktop builds. From this release on, the app updates itself in-app (Settings -> Updates)."
+          releaseDraft: false
+          includeUpdaterJson: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
+          updaterJsonPreferNsis: true
+          args: --bundles ${{ matrix.bundles }} ${{ startsWith(github.ref, 'refs/tags/') && '--create-updater-artifacts' || '' }}
 
       - name: Upload binaries
         uses: actions/upload-artifact@v4
