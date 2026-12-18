@@ -50,19 +50,40 @@ pub fn provider(name: &str) -> CoreResult<OauthProvider> {
     }
 }
 
-pub fn authorize_url(provider_name: &str, client_id: &str, pkce: &Pkce, port: u16) -> CoreResult<String> {
+pub fn authorize_url(
+    provider_name: &str,
+    client_id: &str,
+    pkce: &Pkce,
+    port: u16,
+    login_hint: &str,
+) -> CoreResult<String> {
     let p = provider(provider_name)?;
     let redirect = format!("http://127.0.0.1:{port}/callback");
-    Ok(format!(
-        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&code_challenge={}&code_challenge_method=S256&prompt=select_account{}",
+    let mut url = format!(
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
         p.authorize_url,
         urlenc(client_id),
         urlenc(&redirect),
         urlenc(p.scopes),
         urlenc(&pkce.state),
         urlenc(&pkce.challenge),
-        if provider_name == "google" { "&access_type=offline" } else { "" }
-    ))
+    );
+    if login_hint.contains('@') {
+        // Email-first sign-in: prefill + Home Realm Discovery. A federated
+        // work/school domain routes straight to its own portal (ADFS/SSO/Okta).
+        // Note: login_hint must never be combined with prompt=select_account.
+        let domain = login_hint.rsplit('@').next().unwrap_or("");
+        url.push_str(&format!("&login_hint={}", urlenc(login_hint)));
+        if !domain.is_empty() {
+            url.push_str(&format!("&domain_hint={}", urlenc(domain)));
+        }
+    } else {
+        url.push_str("&prompt=select_account");
+    }
+    if provider_name == "google" {
+        url.push_str("&access_type=offline");
+    }
+    Ok(url)
 }
 
 fn urlenc(s: &str) -> String {

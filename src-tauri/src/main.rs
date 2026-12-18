@@ -56,7 +56,7 @@ fn save_signin_config(
 }
 
 #[tauri::command]
-fn oauth_begin(state: State<'_, AppCore>, provider: String) -> CmdResult<serde_json::Value> {
+fn oauth_begin(state: State<'_, AppCore>, provider: String, login_hint: String) -> CmdResult<serde_json::Value> {
     let core = state.inner.lock().unwrap();
     let (client_id, client_secret) = match provider.as_str() {
         "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
@@ -73,7 +73,7 @@ fn oauth_begin(state: State<'_, AppCore>, provider: String) -> CmdResult<serde_j
     let pkce = oauth::new_pkce();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let url = map(oauth::authorize_url(&provider, &client_id, &pkce, port))?;
+    let url = map(oauth::authorize_url(&provider, &client_id, &pkce, port, &login_hint))?;
     let mut pending = state.pending.lock().unwrap();
     *pending = Some(Pending { provider, port, pkce, listener, client_id, client_secret });
     Ok(serde_json::json!({ "url": url, "port": port }))

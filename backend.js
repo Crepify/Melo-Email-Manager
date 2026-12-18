@@ -278,6 +278,7 @@
           Connect Gmail or Outlook with OAuth (sign-in happens in your browser; tokens stay on this device).
           Or use an app password over IMAP (Advanced).
         </p>
+        <button class="btn-primary" data-melo-act="auth-open" style="margin:6px 0 2px">Add an account</button>
         <div class="melo-acc-list">${rows}</div>
         <div id="melo-status" class="melo-acc-meta"></div>
 
@@ -383,13 +384,38 @@
           this.refresh();
         } else if (act === "connect-google" || act === "connect-microsoft") {
           const provider = act === "connect-google" ? "google" : "microsoft";
-          this.status(`Waiting for ${provider} sign-in in your browser…`);
-          const begin = await invoke("oauth_begin", { provider });
-          await this.openUrl(begin.url);
-          this.state = await invoke("oauth_wait", { provider });
-          this.status(`Connected ${provider}. Syncing…`);
+          await this.oauthFlow(provider, "");
+        } else if (act === "auth-google") {
+          await this.oauthFlow("google", (this.el("auth-email") || {}).value || "");
+        } else if (act === "auth-microsoft") {
+          await this.oauthFlow("microsoft", (this.el("auth-email") || {}).value || "");
+        } else if (act === "auth-work") {
+          const extra = this.el("auth-work-extra");
+          if (extra) extra.style.display = extra.style.display === "none" ? "block" : "none";
+        } else if (act === "auth-work-sso") {
+          const hint = (this.el("auth-email") || {}).value || "";
+          if (!hint.includes("@")) { this.status("Enter your work or school email first.", true); }
+          else await this.oauthFlow("microsoft", hint);
+        } else if (act === "auth-work-imap") {
+          const extra = this.el("auth-imap-extra");
+          if (extra) extra.style.display = extra.style.display === "none" ? "block" : "none";
+        } else if (act === "auth-imap-add") {
+          this.state = await invoke("add_password_account", {
+            email: (this.el("auth-email") || {}).value || "",
+            password: (this.el("auth-imap-pass") || {}).value || "",
+            imap_host: (this.el("auth-imap-host") || {}).value || "",
+            imap_port: Number((this.el("auth-imap-port") || {}).value || 993),
+            smtp_host: (this.el("auth-smtp-host") || {}).value || "",
+            smtp_port: Number((this.el("auth-smtp-port") || {}).value || 587),
+          });
+          this.status("Account added.");
+          this.closeAuth();
           await this.goLive();
           this.refresh();
+        } else if (act === "auth-close") {
+          this.closeAuth();
+        } else if (act === "auth-close-bg") {
+          if (el === e.target) this.closeAuth();
         } else if (act === "add-password") {
           this.state = await invoke("add_password_account", {
             email: val("melo-pw-email"),
@@ -459,6 +485,7 @@
           this.status("Downloading update… Melo restarts when it is ready.");
           await invoke("update_install");
         }
+        else if (false) { /* chain terminator guard */ }
       } catch (e) {
         this.status(String(e), true);
       }
@@ -470,6 +497,88 @@
       if (window.render) window.render();
       else this.rerender();
     },
+  };
+
+  /* ---- sign-in chooser (Spark/Outlook pattern: email-first + provider buttons) ---- */
+  const SVG_GOOGLE = '<svg width="19" height="19" viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.6z"/><path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.6-2-6.5-4.8H1.7v3A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.5 14.6a7.2 7.2 0 0 1 0-4.6v-3H1.7a12 12 0 0 0 0 10.6l3.8-3z"/><path fill="#EA4335" d="M12 4.8c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.6 11.6 0 0 0 12 0 12 12 0 0 0 1.7 6l3.8 3c.9-2.8 3.5-4.2 6.5-4.2z"/></svg>';
+  const SVG_MS = '<svg width="19" height="19" viewBox="0 0 24 24"><rect x="2" y="2" width="9" height="9" fill="#f25022"/><rect x="13" y="2" width="9" height="9" fill="#7fba00"/><rect x="2" y="13" width="9" height="9" fill="#00a4ef"/><rect x="13" y="13" width="9" height="9" fill="#ffb900"/></svg>';
+  const SVG_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M6 18L18 6"/></svg>';
+  const SVG_CHEV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6l6 6-6 6"/></svg>';
+
+  MELO.closeAuth = function () {
+    const ov = document.getElementById("auth-overlay");
+    if (ov) ov.remove();
+    const st = this.el("melo-status");
+    if (st) st.textContent = "";
+  };
+
+  MELO.oauthFlow = async function (provider, hint) {
+    this.status(`Waiting for ${provider} sign-in in your browser…`);
+    try {
+      const begin = await invoke("oauth_begin", { provider, login_hint: (hint || "").trim() });
+      await this.openUrl(begin.url);
+      this.state = await invoke("oauth_wait", { provider });
+      this.status(`Connected ${provider}. Syncing…`);
+      this.closeAuth();
+      await this.goLive();
+      this.refresh();
+    } catch (err) {
+      this.status(String(err), true);
+    }
+  };
+
+  MELO.openAuth = function () {
+    if (document.getElementById("auth-overlay")) return;
+    const root = document.getElementById("modal-root");
+    if (!root) return;
+    root.insertAdjacentHTML("beforeend", `
+    <div class="overlay" id="auth-overlay" data-melo-act="auth-close-bg" style="z-index:95">
+      <div class="modal" style="width:min(450px,100%)" role="dialog" aria-label="Connect your mail">
+        <div class="modal-head"><h2>Connect your mail</h2>
+          <button class="icon-btn" data-melo-act="auth-close" aria-label="Close">${SVG_X}</button></div>
+        <div class="modal-body">
+          <div class="field">
+            <label for="auth-email">Your email (optional — routes you to the right sign-in)</label>
+            <input class="input" id="auth-email" type="email" placeholder="name@example.com" autocomplete="email">
+          </div>
+          <button class="big-choice" data-melo-act="auth-google">
+            <div class="ic" style="background:rgba(66,133,244,.14);color:#4285F4">${SVG_GOOGLE}</div>
+            <div style="flex:1"><b>Continue with Google</b><span>Gmail and Google Workspace (school) accounts</span></div>
+            ${SVG_CHEV}
+          </button>
+          <button class="big-choice" data-melo-act="auth-microsoft">
+            <div class="ic" style="background:rgba(0,164,239,.14);color:#00a4ef">${SVG_MS}</div>
+            <div style="flex:1"><b>Continue with Microsoft</b><span>Outlook, Hotmail, and Microsoft 365</span></div>
+            ${SVG_CHEV}
+          </button>
+          <button class="big-choice" data-melo-act="auth-work">
+            <div class="ic" style="background:rgba(127,110,246,.14);color:#7b6ef6">
+              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            </div>
+            <div style="flex:1"><b>Add work or school account</b><span>Opens your organization's own sign-in portal (SSO)</span></div>
+            ${SVG_CHEV}
+          </button>
+          <div id="auth-work-extra" style="display:none;margin-top:10px">
+            <p class="melo-acc-meta">Enter your email above and continue — if your organization runs its own portal (ADFS, Okta, Google SSO…), Melo routes you there automatically. Schools on Google should use “Continue with Google” with the school address.</p>
+            <div class="melo-acc-actions" style="margin-top:8px">
+              <button class="btn-primary" data-melo-act="auth-work-sso">Continue to my organization’s sign-in</button>
+              <button class="pill" data-melo-act="auth-work-imap">Use IMAP settings instead</button>
+            </div>
+            <div id="auth-imap-extra" style="display:none;margin-top:10px">
+              <div class="melo-form">
+                <label>App password / mailbox password <input class="input" id="auth-imap-pass" type="password"></label>
+                <label>IMAP host <input class="input" id="auth-imap-host" placeholder="mail.university.edu"></label>
+                <label>IMAP port <input class="input" id="auth-imap-port" value="993"></label>
+                <label>SMTP host <input class="input" id="auth-smtp-host" placeholder="smtp.university.edu"></label>
+                <label>SMTP port <input class="input" id="auth-smtp-port" value="587"></label>
+                <button class="pill" data-melo-act="auth-imap-add">Add account</button>
+              </div>
+            </div>
+          </div>
+          <div id="melo-status" class="melo-acc-meta"></div>
+        </div>
+      </div>
+    </div>`);
   };
 
   window.MELO = MELO;
@@ -496,6 +605,10 @@
       try {
         await MELO.goLive();
       } catch (e) { /* settings show the error */ }
+      if ((!MELO.state || !(MELO.state.accounts || []).length) && !localStorage.getItem("melo_auth_seen")) {
+        localStorage.setItem("melo_auth_seen", "1");
+        MELO.openAuth();
+      }
       MELO.silentUpdateCheck();
     })();
   }
