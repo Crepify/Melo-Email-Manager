@@ -76,6 +76,8 @@ check("writing/dictionary section", (q("#read-pane").innerHTML || "").includes("
 /* --- add-account surface contract (desktop renders backend settingsSection) --- */
 const backendSrc = fs.readFileSync(BASE + "backend.js", "utf8");
 check("backend offers Google + Microsoft connect", backendSrc.includes('data-melo-act="connect-google"') && backendSrc.includes('data-melo-act="connect-microsoft"'));
+check("connect buttons are never disabled", !/connect-google"\s*\$\{[^}]*disabled/.test(backendSrc) && !/connect-microsoft"\s*\$\{[^}]*disabled/.test(backendSrc));
+check("clicking connect without client ID guides setup", backendSrc.includes("walks you through") || backendSrc.includes("steps are right above the fields"));
 check("backend passes login_hint to oauth_begin", backendSrc.includes("login_hint: val(\"melo-hint-email\")"));
 check("backend offers IMAP app-password add", backendSrc.includes('data-melo-act="add-password"'));
 check("no first-run Google sign-in pop-up", !backendSrc.includes("melo_auth_seen") && !fs.readFileSync(BASE + "app.js", "utf8").includes("melo_auth_seen"));

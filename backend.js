@@ -415,14 +415,31 @@
             </div>
             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
               <input class="input" id="melo-hint-email" placeholder="you@example.com (optional)" aria-label="Your email for sign-in" style="width:210px">
-              <button class="btn btn-primary" data-melo-act="connect-google" ${acc("google_ready") ? "" : "disabled"}>Google</button>
-              <button class="btn btn-primary" data-melo-act="connect-microsoft" ${acc("microsoft_ready") ? "" : "disabled"}>Microsoft</button>
+              <button class="btn btn-primary" data-melo-act="connect-google">Google</button>
+              <button class="btn btn-primary" data-melo-act="connect-microsoft">Microsoft</button>
             </div>
+            ${!acc("google_ready") && !acc("microsoft_ready") ? `
+            <div style="width:100%;color:var(--text-tertiary);font-size:12px;margin-top:2px">
+              First time here? Clicking Google or Microsoft walks you through the free 2-minute client setup below.
+            </div>` : ""}
           </div>
 
           <details class="disclosure" ${!acc("google_ready") && !acc("microsoft_ready") ? "open" : ""}>
             <summary>OAuth client setup (one-time) <span style="color:var(--text-tertiary);font-size:12px">Google / Microsoft</span></summary>
             <div class="disclosure-body">
+              <div class="set-lbl" style="margin:2px 0 12px">
+                <b>Free, one time, about 2 minutes.</b>
+                <span>
+                  <b>Google:</b> open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">console.cloud.google.com/apis/credentials</a>
+                  &rarr; Create credentials &rarr; OAuth client ID &rarr; application type <b>Desktop app</b>.
+                  Then open the <a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noreferrer">consent screen</a>,
+                  keep it in <b>Testing</b>, and add your Gmail address under <b>Test users</b> (skip this and Google blocks sign-in).
+                  Paste the Client ID and secret below.<br>
+                  <b>Microsoft:</b> open <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">portal.azure.com &rarr; App registrations</a>
+                  &rarr; New registration &rarr; pick &ldquo;Accounts in any organizational directory and personal Microsoft accounts&rdquo;
+                  &rarr; copy the Application (client) ID below. No secret needed.
+                </span>
+              </div>
               <label class="field-lbl">Google Client ID
                 <input class="input" id="melo-gid" placeholder="xxxx.apps.googleusercontent.com" value="${acc("google_ready") ? "••• saved" : ""}">
               </label>
@@ -539,17 +556,27 @@
             google_client_secret: keepOr("melo-gsec"),
             microsoft_client_id: keepOr("melo-mid"),
           });
-          this.status("Sign-in setup saved.");
+          this.status("Sign-in setup saved. Click Google or Microsoft above to sign in.");
           this.refresh();
         } else if (act === "connect-google" || act === "connect-microsoft") {
           const provider = act === "connect-google" ? "google" : "microsoft";
-          this.status(`Waiting for ${provider} sign-in in your browser…`);
-          const begin = await invoke("oauth_begin", { provider, login_hint: val("melo-hint-email") });
-          await this.openUrl(begin.url);
-          this.state = await invoke("oauth_wait", { provider });
-          this.status(`Connected ${provider}. Syncing…`);
-          await this.goLive();
-          this.refresh();
+          const ready = provider === "google" ? this.state.google_ready : this.state.microsoft_ready;
+          const label = provider === "google" ? "Google" : "Microsoft";
+          if (!ready) {
+            const det = document.querySelector(".disclosure");
+            if (det) det.open = true;
+            const field = this.el(provider === "google" ? "melo-gid" : "melo-mid");
+            if (field) { field.focus(); if (field.scrollIntoView) field.scrollIntoView({ block: "center" }); }
+            this.status(`Almost there: paste your ${label} client ID below (free, 2 minutes — steps are right above the fields), click Save client IDs, then click ${label} again.`);
+          } else {
+            this.status(`Waiting for ${label} sign-in in your browser…`);
+            const begin = await invoke("oauth_begin", { provider, login_hint: val("melo-hint-email") });
+            await this.openUrl(begin.url);
+            this.state = await invoke("oauth_wait", { provider });
+            this.status(`Connected ${label}. Syncing…`);
+            await this.goLive();
+            this.refresh();
+          }
         } else if (act === "add-password") {
           this.state = await invoke("add_password_account", {
             email: val("melo-pw-email"),
