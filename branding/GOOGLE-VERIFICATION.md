@@ -14,6 +14,7 @@ and the restricted-scope verification questionnaire. Last updated: 2026-12-18.
 | **User support email** | *[the Gmail address on your Google Cloud account]* |
 | **Application home page** | `https://crepify.github.io/Melo-Email-Manager/` |
 | **Application privacy policy link** | `https://crepify.github.io/Melo-Email-Manager/privacy.html` |
+| **Application terms of service link** | `https://crepify.github.io/Melo-Email-Manager/terms.html` |
 | **Authorized domains** | `crepify.github.io` (then press Verify — see §4) |
 | **Developer contact information** | *[same email as support]* |
 | **App domain (if asked)** | `crepify.github.io` |
