@@ -60,7 +60,7 @@ jobs:
           releaseDraft: false
           includeUpdaterJson: ${{ startsWith(github.ref, 'refs/tags/') && 'true' || 'false' }}
           updaterJsonPreferNsis: true
-          args: --bundles ${{ matrix.bundles }} ${{ startsWith(github.ref, 'refs/tags/') && '--create-updater-artifacts' || '' }}
+          args: --bundles ${{ matrix.bundles }}
 
       - name: Upload binaries
         uses: actions/upload-artifact@v4

@@ -41,7 +41,7 @@
     "category": "Productivity",
     "shortDescription": "Human-first email client",
     "longDescription": "Melo \u2014 one calm place for every inbox. Local AI, colour-coded mail, multi-account identity.",
-    "createUpdaterArtifacts": false
+    "createUpdaterArtifacts": true
   },
   "plugins": {
     "updater": {
