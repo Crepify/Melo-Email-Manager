@@ -450,8 +450,7 @@ async fn update_install(app: tauri::AppHandle) -> CmdResult<()> {
                 .download_and_install(|_chunk, _total| {}, || {})
                 .await
                 .map_err(|e| e.to_string())?;
-            update.restart_after_install().map_err(|e| e.to_string())?;
-            Ok(())
+            Ok(app.restart())
         }
         Ok(None) => Ok(()),
         Err(e) => Err(e.to_string()),
