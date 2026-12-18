@@ -75,7 +75,8 @@ check("composer closes", (q("#modal-root").innerHTML || "") === "");
 
 clickAct("nav:settings");
 await wait(500);
-check("settings view renders", (q("#view").innerHTML || "").includes("Layout &amp; interface") || (q("#view").innerHTML || "").includes("Layout & interface"));
+check("settings overlay opens", (q("#settings-overlay") ? q("#settings-overlay").innerHTML : "").includes("Your accounts"));
+clickAct("set-tab:appearance");
 clickAct("round:max");
 check("roundness applied", window.document.documentElement.dataset.round === "max");
 clickAct("compose-pos:floating");
@@ -83,12 +84,13 @@ await wait(80);
 check("floating compose FAB", !!q(".fab"));
 clickAct("sidebar-mode:collapsed");
 check("sidebar collapse state", q(".app").dataset.collapsed === "1");
-clickAct("theme");
+clickAct("set-theme:dark");
 check("dark theme applied", window.document.documentElement.dataset.theme === "dark");
 clickAct("swatch:work:#7A5AF8");
+clickAct("set-tab:ai");
 clickAct("dl-model");
 await wait(300);
-check("model download progresses", (q("#view").innerHTML || "").includes("%") || (q("#view").innerHTML || "").includes("Model ready"));
+check("model download progresses", ((q("#settings-overlay") ? q("#settings-overlay").innerHTML : "") + (q("#view") ? q("#view").innerHTML : "")).includes("%") || ((q("#settings-overlay") ? q("#settings-overlay").innerHTML : "") + (q("#view") ? q("#view").innerHTML : "")).includes("Model ready"));
 
 clickAct("nav:folder:drafts");
 await wait(500);

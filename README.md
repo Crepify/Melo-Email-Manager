@@ -3,6 +3,19 @@
 A working prototype of **Melo**, the human-first email client: one calm place for every
 inbox, colour-coded at a glance, with a quiet local agent in the background.
 
+## Contributors
+
+Melo is built by a small team: the core maintainer, with **Koushik** and **Aswath**
+building alongside — shipping features, fixes and polish directly into this repo.
+
+## Updates
+
+Every build of Melo updates itself **in-app**, and that includes the team's work:
+whenever anything is merged to `main`, the pipeline cuts a signed release and every
+installed app picks it up on its next check (top-bar pill → Download & restart, or
+Settings → Updates). Nothing ever installs without your click — there is no silent
+update, and no update channel you have to hunt down.
+
 ## What's in this build
 
 - **Light "Daylight" theme + soft dark mode**: curved cards, pill buttons, translucent

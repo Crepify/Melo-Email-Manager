@@ -15,6 +15,7 @@ const LS_KEY = "melo_state_v3";
 /* ---------------- state ---------------- */
 const DEFAULTS = {
   theme: "light",
+  inboxMode: "unified",     // unified | both | accounts
   route: "home",
   folder: "inbox",
   acct: "all",
@@ -72,7 +73,19 @@ function shade(hex, amt) {
 const cat = (id) => D.categories.find((c) => c.id === id) || D.categories[0];
 const catHue = (id) => S.catHues[id] || cat(id).hue;
 const acct = (id) => D.accounts.find((a) => a.id === id) || D.accounts[0];
-const isDark = () => S.theme === "dark";
+const isDark = () => S.theme === "dark" ||
+  (S.theme === "system" && typeof matchMedia === "function" &&
+   matchMedia("(prefers-color-scheme: dark)").matches);
+function applyTheme() {
+  document.documentElement.dataset.theme = isDark() ? "dark" : "light";
+}
+if (typeof matchMedia === "function") {
+  try {
+    matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      if (S.theme === "system") { applyTheme(); renderChrome(); renderView(); }
+    });
+  } catch (e) { /* older webviews */ }
+}
 const washA = (catId) => (isDark() ? 0.20 : 0.13) * S.washIntensity * (catId === "news" ? 0.6 : 1);
 /* measured AA text colour on category washes (R-25, see audit 001) */
 const tagColor = (hue) => shade(hue, isDark() ? 70 : -65);
@@ -115,7 +128,9 @@ const ICONS = {
   menu: '<path d="M5 8h14M5 12h14M5 16h14"/>',
   file: '<path d="M7 4h7l4 4v12H7z"/><path d="M14 4v4h4"/>',
   chart: '<path d="M5 19V9M10 19V5M15 19v-7M20 19v-4"/>',
-  layers: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 16l8 4 8-4"/>'
+  layers: '<path d="M12 4l8 4-8 4-8-4z"/><path d="M4 12l8 4 8-4"/><path d="M4 16l8 4 8-4"/>',
+  shield: '<path d="M12 3l7 3v5c0 4.5-2.8 8-7 10-4.2-2-7-5.5-7-10V6z"/>',
+  info: '<circle cx="12" cy="12" r="8"/><path d="M12 11v5M12 8h.01"/>'
 };
 function icon(name, size = 20) {
   return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;
@@ -221,7 +236,7 @@ function watchEmails() {
    CHROME, expandable sidebar + floating top bar
    ================================================================ */
 function renderChrome() {
-  document.documentElement.dataset.theme = S.theme;
+  applyTheme();
   document.documentElement.dataset.round = S.roundness;
   const app = $(".app");
   if (app) app.dataset.collapsed = S.sidebarExpanded ? "0" : "1";
@@ -309,7 +324,7 @@ function renderChrome() {
       data-act="cat:${id}" aria-pressed="${on}">
       <span class="pdot" style="background:${hue}"></span>${esc(name)}</button>`;
   };
-  const titles = { home: "Today", inbox: "Unified inbox", settings: "Settings" };
+  const titles = { home: "Today", inbox: "Unified inbox" };
   const title = S.route.startsWith("folder:")
     ? (D.folders.find((f) => "folder:" + f.id === S.route) || { name: "Mail" }).name
     : (titles[S.route] || "Melo");
@@ -330,9 +345,6 @@ function renderChrome() {
       ${S.aiOn ? "" : ""}
       <button class="ai-switch ${S.aiOn ? "on" : ""}" data-act="ai" aria-pressed="${S.aiOn}" title="Toggle Melo AI">
         ${icon("sparkle", 15)} AI <span class="switch ${S.aiOn ? "on" : ""}" aria-hidden="true"></span>
-      </button>
-      <button class="icon-btn" data-act="theme" aria-label="Toggle dark mode" title="Toggle dark mode">
-        ${icon(S.theme === "dark" ? "sun" : "moon")}
       </button>
       <button class="icon-btn" data-act="bell" aria-label="Notifications" title="Notifications">
         ${icon("bell")}<span class="badge"></span>
@@ -381,13 +393,14 @@ function miniCalendar() {
 function renderView() {
   const v = $("#view");
   if (S.loading) { v.innerHTML = skeletonView(); return; }
-  if (S.route === "settings") v.innerHTML = settingsView();
-  else if (S.route === "home") v.innerHTML = homeView();
+  if (S.route === "home") v.innerHTML = homeView();
   else v.innerHTML = listView();
   if (S.composePos === "floating") {
     v.insertAdjacentHTML("beforeend",
       `<button class="fab" data-act="compose" aria-label="Compose" title="Compose (c)">${icon("edit", 24)}</button>`);
   }
+  const ov = document.getElementById("settings-overlay");
+  if (ov && ov.classList.contains("open")) renderSettings();
 }
 
 function skeletonView() {
@@ -535,8 +548,20 @@ function listView() {
     <div class="sec-head">
       <h2>${esc(name)}</h2>
       <span class="hint">${list.length} message${list.length === 1 ? "" : "s"}${S.acct !== "all" ? " in " + esc(acct(S.acct).name) : ", all accounts"}</span>
+      <div class="spacer"></div>
+      ${inboxModeSeg()}
     </div>
     ${rowsHTML(list)}
+  </div>`;
+}
+
+function inboxModeSeg() {
+  const seg = (v, lbl, title) =>
+    `<button class="${S.inboxMode === v ? "on" : ""}" data-act="set-mode:${v}" title="${title}" aria-pressed="${S.inboxMode === v}">${lbl}</button>`;
+  return `<div class="seg" role="group" aria-label="Inbox layout">
+    ${seg("unified", "Unified", "One stream across all accounts, identity chips on every row")}
+    ${seg("both", "Unified + separate", "The merged stream first, then a section per account")}
+    ${seg("accounts", "Separate only", "A section per account, like Outlook")}
   </div>`;
 }
 
@@ -549,7 +574,23 @@ function rowsHTML(list) {
       <button class="btn btn-soft" data-act="${S.q ? "clear-search" : "compose"}">${S.q ? "Clear search" : "Write a new email"}</button>
     </div>`;
   }
-  return `<ul class="mlist">${list.map(rowHTML).join("")}</ul>`;
+  if (S.inboxMode === "unified") {
+    return `<ul class="mlist">${list.map(rowHTML).join("")}</ul>`;
+  }
+  const groups = [];
+  if (S.inboxMode === "both") {
+    groups.push({ name: "All accounts", email: "everything in one stream", hue: "#8A93A6", initials: "All", list });
+  }
+  D.accounts.forEach((a) => {
+    const sub = list.filter((e) => e.accountId === a.id);
+    if (sub.length) groups.push({ name: a.name, email: a.email, hue: a.hue, initials: a.initials, list: sub });
+  });
+  return groups.map((g) => `
+    <div class="group-head">
+      <span class="avatar" style="width:26px;height:26px;font-size:10px;background:${g.hue}">${esc(g.initials)}</span>
+      <b>${esc(g.name)}</b><span class="hint">${esc(g.email)} · ${g.list.length} message${g.list.length === 1 ? "" : "s"}</span>
+    </div>
+    <ul class="mlist">${g.list.map(rowHTML).join("")}</ul>`).join("");
 }
 
 function rowHTML(e) {
@@ -579,7 +620,61 @@ function rowHTML(e) {
 }
 
 /* ---------- settings ---------- */
-function settingsView() {
+/* ---------- settings: full-screen overlay with sections ---------- */
+let settingsTab = "accounts";
+
+const SET_SECTIONS = [
+  ["accounts", "Accounts", "user"],
+  ["appearance", "Appearance", "sun"],
+  ["inbox", "Inbox & notifications", "inbox"],
+  ["privacy", "Privacy", "shield"],
+  ["ai", "AI & composer", "sparkle"],
+  ["updates", "Updates", "refresh"],
+  ["about", "About", "help"],
+];
+
+function openSettings(tab) {
+  if (tab) settingsTab = tab;
+  let root = document.getElementById("settings-overlay");
+  if (!root) {
+    root = document.createElement("div");
+    root.id = "settings-overlay";
+    root.setAttribute("role", "dialog");
+    root.setAttribute("aria-label", "Settings");
+    document.body.appendChild(root);
+  }
+  root.classList.add("open");
+  renderSettings(true);
+  const c = root.querySelector(".set-close");
+  if (c) c.focus();
+}
+
+function closeSettings() {
+  const root = document.getElementById("settings-overlay");
+  if (root) root.classList.remove("open");
+}
+
+function renderSettings(force) {
+  const root = document.getElementById("settings-overlay");
+  if (!root || !root.classList.contains("open")) return;
+  const ae = document.activeElement;
+  if (!force && ae && root.contains(ae) && /^(INPUT|SELECT|TEXTAREA)$/.test(ae.tagName)) return;
+  root.innerHTML = `
+    <aside class="set-rail">
+      <div class="set-rail-head">
+        <h1>Settings</h1>
+        <button class="icon-btn set-close" data-act="close-settings" aria-label="Close settings" title="Close (Esc)">${icon("x", 18)}</button>
+      </div>
+      <nav class="set-nav" aria-label="Settings sections">
+        ${SET_SECTIONS.map(([id, label, ic]) => `
+          <button class="set-nav-item ${settingsTab === id ? "on" : ""}" data-act="set-tab:${id}"
+            aria-current="${settingsTab === id ? "page" : "false"}">${icon(ic, 17)}<span>${label}</span></button>`).join("")}
+      </nav>
+    </aside>
+    <div class="set-pane"><div class="set-pane-inner">${settingsPane(settingsTab)}</div></div>`;
+}
+
+function settingsPane(tab) {
   const presets = ["#E5484D", "#E8963C", "#F2C94C", "#2FA36B", "#0EA5B7", "#2E86E0", "#7A5AF8", "#EB6FB0", "#8A93A6"];
   const seg = (role, cur, opts) => `
     <div class="seg" role="group">
@@ -622,9 +717,36 @@ function settingsView() {
     </div>`
     : `<div class="set-row"><div class="lbl"><b>AI is off</b><span>Turn it on above to draft, sort and nudge. Everything stays button-triggered.</span></div></div>`;
 
-  return `<div class="view-inner settings-grid">${window.MELO && window.MELO.available ? window.MELO.settingsSection() : ''}
+  const acctRows = `
     <section class="card card-pad">
-      <div class="sec-head" style="margin-bottom:6px"><h2>Layout &amp; interface</h2><span class="hint">make Melo fit your hands</span></div>
+      <div class="sec-head" style="margin-bottom:6px"><h2>Your accounts</h2><span class="hint">identity chips on every row</span></div>
+      ${D.accounts.map((a) => `
+        <div class="set-row">
+          <span class="avatar" style="width:34px;height:34px;font-size:12px;background:${a.hue}">${esc(a.initials)}</span>
+          <div class="lbl"><b>${esc(a.name)}</b><span>${esc(a.email)}</span></div>
+          <button class="btn btn-ghost btn-sm" data-act="toggle-acct:${a.id}">
+            ${S.hiddenAccts.includes(a.id) ? "Hidden, show" : "Visible, hide"}
+          </button>
+        </div>`).join("")}
+    </section>`;
+
+  if (tab === "accounts") {
+    return `${window.MELO && window.MELO.available ? window.MELO.settingsSection() : `
+      <section class="card card-pad">
+        <div class="sec-head" style="margin-bottom:6px"><h2>Sign-in</h2></div>
+        <div class="set-row"><div class="lbl"><b>Desktop build required</b>
+          <span>Account sign-in and live mail run in the desktop app. The browser preview uses sample data.</span></div></div>
+      </section>`}${acctRows}`;
+  }
+
+  if (tab === "appearance") {
+    return `
+    <section class="card card-pad">
+      <div class="sec-head" style="margin-bottom:6px"><h2>Look &amp; feel</h2><span class="hint">make Melo fit your hands</span></div>
+      <div class="set-row">
+        <div class="lbl"><b>Theme</b><span>Daylight (light), a soft dark mode, or follow your system.</span></div>
+        ${seg("set-theme", S.theme, [["light", "Light"], ["dark", "Dark"], ["system", "System"]])}
+      </div>
       <div class="set-row">
         <div class="lbl"><b>Sidebar</b><span>Expanded with labels, or collapsed to icons.</span></div>
         ${seg("sidebar-mode", S.sidebarExpanded ? "expanded" : "collapsed", [["expanded", "Expanded"], ["collapsed", "Collapsed"]])}
@@ -638,49 +760,72 @@ function settingsView() {
         ${seg("round", S.roundness, [["standard", "Standard"], ["squircle", "Squircle"], ["max", "Max round"]])}
       </div>
       <div class="set-row">
-        <div class="lbl"><b>Theme</b><span>Daylight (light) or a soft dark mode.</span></div>
-        ${seg("set-theme", S.theme, [["light", "Light"], ["dark", "Dark"]])}
-      </div>
-      <div class="set-row">
         <div class="lbl"><b>Colour wash intensity</b><span>How strongly category tints colour the rows.</span></div>
         <input type="range" min="0.4" max="1.6" step="0.1" value="${S.washIntensity}" data-role="wash" aria-label="Colour wash intensity" />
       </div>
     </section>
-
     <section class="card card-pad">
       <div class="sec-head" style="margin-bottom:6px"><h2>Colour rules</h2><span class="hint">every category hue is yours to pick</span></div>
       ${colorRules}
-    </section>
+    </section>`;
+  }
 
+  if (tab === "inbox") {
+    return `
     <section class="card card-pad">
-      <div class="sec-head" style="margin-bottom:6px"><h2>Accounts</h2><span class="hint">shown side by side in the unified inbox</span></div>
-      ${D.accounts.map((a) => `
-        <div class="set-row">
-          <span class="avatar" style="width:34px;height:34px;font-size:12px;background:${a.hue}">${esc(a.initials)}</span>
-          <div class="lbl"><b>${esc(a.name)}</b><span>${esc(a.email)}, ${esc(a.provider)}</span></div>
-          <button class="btn btn-ghost btn-sm" data-act="toggle-acct:${a.id}">
-            ${S.hiddenAccts.includes(a.id) ? "Hidden, show" : "Visible, hide"}
-          </button>
-        </div>`).join("")}
+      <div class="sec-head" style="margin-bottom:6px"><h2>Inbox layout</h2><span class="hint">how accounts stack up</span></div>
       <div class="set-row">
-        <div class="lbl"><b>Add another account</b><span>Gmail, Outlook, school or custom IMAP.</span>
-          <span class="acc-chip" style="margin-top:5px">Coming soon</span></div>
-        <!-- TODO: real OAuth connect flow for additional accounts -->
-        <button class="btn btn-ghost btn-sm" data-act="add-acct" aria-disabled="true">Add account</button>
+        <div class="lbl"><b>Layout</b><span>One unified stream, a section per account, or both stacked together.</span></div>
+        ${seg("set-mode", S.inboxMode, [["unified", "Unified"], ["both", "Unified + separate"], ["accounts", "Separate only"]])}
+      </div>
+      <div class="set-row">
+        <div class="lbl"><b>What each mode does</b>
+          <span>Unified merges every account into one stream with identity chips on each row. Separate only groups the list into a section per account, the way Outlook does. Unified + separate shows both: the merged stream first, then the per-account sections.</span></div>
       </div>
     </section>
-
     <section class="card card-pad">
-      <div class="sec-head" style="margin-bottom:6px"><h2>AI &amp; smart composer</h2></div>
+      <div class="sec-head" style="margin-bottom:6px"><h2>Notifications</h2></div>
+      ${[["quiet", "Quiet by default", "Only urgent mail notifies."],
+         ["nudges", "Follow-up nudges", "A quiet line on the dashboard when someone waits."],
+         ["sound", "Sound", "A soft chime for urgent mail."]].map(([k, t, d]) => `
+        <div class="set-row">
+          <div class="lbl"><b>${t}</b><span>${d}</span></div>
+          <button class="btn ${S.notif[k] ? "btn-soft" : "btn-ghost"} btn-sm" data-act="notif:${k}"
+            aria-pressed="${!!S.notif[k]}"><span class="switch ${S.notif[k] ? "on" : ""}" aria-hidden="true"></span>
+            ${S.notif[k] ? "On" : "Off"}</button>
+        </div>`).join("")}
+    </section>`;
+  }
+
+  if (tab === "privacy") {
+    return `
+    <section class="card card-pad">
+      <div class="sec-head" style="margin-bottom:6px"><h2>Privacy &amp; data</h2><span class="hint">local-first, nothing automatic</span></div>
+      <div class="set-row"><div class="lbl"><b>Where your data lives</b>
+        <span>Mail is fetched straight from your provider to this device. Credentials, OAuth tokens and AI keys are stored locally. Nothing leaves this machine unless you press a button.</span></div></div>
+      <div class="set-row"><div class="lbl"><b>AI stays button-triggered</b>
+        <span>No inline nagging, no auto-drafts, and nothing is ever sent automatically. Local model first; a cloud key is only used if you add one yourself.</span></div></div>
+      <div class="set-row"><div class="lbl"><b>Sandbox disclosure</b>
+        <span>Desktop builds show real mail only. The browser preview and the test suite use sample data. The local agent (WebLLM, Ollama or demo rules) is real.</span></div></div>
+      <div class="set-row"><div class="lbl"><b>Start over</b>
+        <span>Clears local settings and state on this device. Your accounts stay connected on the provider side.</span></div>
+        <button class="btn btn-ghost btn-sm" data-act="reset-local">Clear local settings</button>
+      </div>
+    </section>`;
+  }
+
+  if (tab === "ai") {
+    return `
+    <section class="card card-pad">
+      <div class="sec-head" style="margin-bottom:6px"><h2>AI &amp; smart composer</h2><span class="hint">your assistant, on your terms</span></div>
       <div class="set-row">
-        <div class="lbl"><b>Melo AI</b><span>Master switch. Also in the top bar and setup.</span></div>
+        <div class="lbl"><b>Melo AI</b><span>Master switch. Also in the top bar.</span></div>
         <button class="btn ${S.aiOn ? "btn-soft" : "btn-ghost"} btn-sm" data-act="ai">
           <span class="switch ${S.aiOn ? "on" : ""}" aria-hidden="true"></span> ${S.aiOn ? "On" : "Off"}
         </button>
       </div>
       ${aiBlock}
     </section>
-
     <section class="card card-pad">
       <div class="sec-head" style="margin-bottom:6px"><h2>Dictionary &amp; snippets</h2><span class="hint">names and phrases Melo should never correct</span></div>
       <div class="set-row">
@@ -696,33 +841,43 @@ function settingsView() {
           ${Object.keys(D.snippets).map((k) => `<span class="chip">${esc(k)}</span>`).join("")}
         </div>
       </div>
-    </section>
+    </section>`;
+  }
 
-    <section class="card card-pad">
-      <div class="sec-head" style="margin-bottom:6px"><h2>Notifications</h2></div>
-      ${[["quiet", "Quiet by default", "Only urgent mail notifies."],
-         ["nudges", "Follow-up nudges", "A quiet line on the dashboard when someone waits."],
-         ["sound", "Sound", "A soft chime for urgent mail."]].map(([k, t, d]) => `
-        <div class="set-row">
-          <div class="lbl"><b>${t}</b><span>${d}</span></div>
-          <button class="btn ${S.notif[k] ? "btn-soft" : "btn-ghost"} btn-sm" data-act="notif:${k}"
-            aria-pressed="${!!S.notif[k]}"><span class="switch ${S.notif[k] ? "on" : ""}" aria-hidden="true"></span>
-            ${S.notif[k] ? "On" : "Off"}</button>
-        </div>`).join("")}
-    </section>
+  if (tab === "updates") {
+    return `${window.MELO && window.MELO.available ? window.MELO.updateSection() : `
+      <section class="card card-pad">
+        <div class="sec-head" style="margin-bottom:6px"><h2>Updates</h2></div>
+        <div class="set-row"><div class="lbl"><b>In-app updates</b>
+          <span>The desktop build checks quietly at launch and updates in place — every release, including community contributions, ships straight to your app. Nothing installs without your click.</span></div></div>
+      </section>`}`;
+  }
 
+  // about
+  return `
     <section class="card card-pad">
-      <div class="sec-head" style="margin-bottom:6px"><h2>About this prototype</h2></div>
+      <div class="sec-head" style="margin-bottom:6px"><h2>About Melo</h2><span class="hint">human-first email</span></div>
+      <div class="set-row"><div class="lbl"><b>Version</b><span>${esc(String((window.MELO && window.MELO.version) || "—"))}</span></div></div>
+      <div class="set-row"><div class="lbl"><b>Contributors</b>
+        <span>Koushik and Aswath are building Melo alongside the core team. Every update merged to the repo ships to all installs as an in-app update.</span></div></div>
+      <div class="set-row"><div class="lbl"><b>Source</b>
+        <span><a href="https://github.com/Crepify/Melo-Email-Manager" target="_blank" rel="noreferrer">github.com/Crepify/Melo-Email-Manager</a></span></div></div>
       <div class="set-row"><div class="lbl"><b>Action log</b>
         <span>${S.log.slice(0, 4).map((l) => esc(l.t + "  " + l.what)).join("<br>")}</span></div></div>
-      <div class="set-row">
-        <div class="lbl"><b>Sandbox disclosure</b>
-          <span>Prototype runs with sample data. OAuth sync and mobile push are simulated here; the local agent (WebLLM, Ollama or demo rules) is real. Dashboard numbers derive from the sample inbox.</span></div>
+      <div class="set-row"><div class="lbl"><b>Setup</b><span>Replay the first-run tour any time.</span></div>
         <button class="btn btn-ghost btn-sm" data-act="replay-onb">Replay setup</button>
       </div>
-    </section>
-  </div>`;
+    </section>`;
 }
+
+document.addEventListener("keydown", (e) => {
+  const ov = document.getElementById("settings-overlay");
+  if (ov && ov.classList.contains("open") && e.key === "Escape") {
+    closeSettings();
+    e.stopPropagation();
+    e.preventDefault();
+  }
+}, true);
 
 /* ================================================================
    COMPOSER, templates + smart fields, schedule, drive, corrections
@@ -1221,6 +1376,7 @@ document.addEventListener("click", (ev) => {
   window.__meloLastTrigger = t;
   setTimeout(anchorModal, 0);
 
+  if (act === "nav:settings") { openSettings(); return; }
   if (act.startsWith("nav:")) { setRoute(act.slice(4)); return; }
   if (act.startsWith("acct:")) {
     S.acct = act.slice(5);
@@ -1291,7 +1447,16 @@ document.addEventListener("click", (ev) => {
 
   /* chrome */
   if (act === "compose") { openCompose(); return; }
-  if (act === "theme") { S.theme = isDark() ? "light" : "dark"; save(); renderChrome(); renderView(); return; }
+  if (act.startsWith("set-mode:")) { S.inboxMode = act.slice(9); save(); renderView(); return; }
+  if (act === "close-settings") { closeSettings(); return; }
+  if (act.startsWith("set-tab:")) { settingsTab = act.slice(8); renderSettings(true); return; }
+  if (act === "reset-local") {
+    if (confirm("Clear all local Melo settings and state on this device? Your accounts stay connected on the provider side.")) {
+      try { localStorage.removeItem("melo_state_v3"); localStorage.removeItem("melo_auth_seen"); } catch (err) {}
+      location.reload();
+    }
+    return;
+  }
   if (act.startsWith("set-theme:")) { S.theme = act.slice(10); save(); renderChrome(); renderView(); return; }
   if (act === "ai") { S.aiOn = !S.aiOn; save(); renderChrome(); renderView(); toast(S.aiOn ? "Melo AI on, buttons only, never inline" : "Melo AI off"); return; }
   if (act === "bell") { openBell(); return; }

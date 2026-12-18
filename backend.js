@@ -282,16 +282,6 @@
         <div class="melo-acc-list">${rows}</div>
         <div id="melo-status" class="melo-acc-meta"></div>
 
-        <h3 style="margin:18px 0 8px;font-size:13px">Updates</h3>
-        <div class="melo-form">
-          <div class="melo-acc-meta">Version ${this.version || "…"}</div>
-          <div class="melo-acc-actions">
-            <button class="pill" data-melo-act="check-update">Check for updates</button>
-            <button class="pill" id="melo-install-btn" data-melo-act="install-update" style="display:none">Download &amp; restart</button>
-          </div>
-          <div class="melo-acc-meta">Melo checks quietly at launch and never installs without your click.</div>
-        </div>
-
         <h3 style="margin:18px 0 8px;font-size:13px">Sign-in setup (one-time)</h3>
         <div class="melo-form">
           <label>Google Client ID
@@ -338,6 +328,21 @@
           <button class="pill" data-melo-act="test-ai">Test connection</button>
         </div>
         <p class="melo-acc-meta">Install Ollama: <code>curl -fsSL https://ollama.com/install.sh | sh</code> then <code>ollama pull llama3.2:3b</code></p>
+      </div>`;
+    },
+    updateSection() {
+      return `
+      <div class="card" style="grid-column:1/-1">
+        <h2>Updates</h2>
+        <div id="melo-status" class="melo-acc-meta"></div>
+        <div class="melo-form">
+          <div class="melo-acc-meta">Version ${this.version || "…"}</div>
+          <div class="melo-acc-actions">
+            <button class="pill" data-melo-act="check-update">Check for updates</button>
+            <button class="pill" id="melo-install-btn" data-melo-act="install-update" style="display:none">Download &amp; restart</button>
+          </div>
+          <div class="melo-acc-meta">Melo checks quietly at launch and never installs without your click.</div>
+        </div>
       </div>`;
     },
 
