@@ -278,7 +278,7 @@
           Connect Gmail or Outlook with OAuth (sign-in happens in your browser; tokens stay on this device).
           Or use an app password over IMAP (Advanced).
         </p>
-        <button class="btn-primary" data-melo-act="auth-open" style="margin:6px 0 2px">Add an account</button>
+        <button class="btn btn-primary" data-melo-act="auth-open" style="margin:6px 0 2px">Add an account</button>
         <div class="melo-acc-list">${rows}</div>
         <div id="melo-status" class="melo-acc-meta"></div>
 
@@ -307,8 +307,8 @@
         </div>
 
         <div class="melo-acc-actions" style="margin-top:12px">
-          <button class="btn-primary" data-melo-act="connect-google" ${acc("google_ready") ? "" : "disabled"}>Connect Google</button>
-          <button class="btn-primary" data-melo-act="connect-microsoft" ${acc("microsoft_ready") ? "" : "disabled"}>Connect Microsoft</button>
+          <button class="btn btn-primary" data-melo-act="connect-google" ${acc("google_ready") ? "" : "disabled"}>Connect Google</button>
+          <button class="btn btn-primary" data-melo-act="connect-microsoft" ${acc("microsoft_ready") ? "" : "disabled"}>Connect Microsoft</button>
         </div>
 
         <h3 style="margin:18px 0 8px;font-size:13px">Advanced — IMAP app password</h3>
@@ -478,7 +478,8 @@
             const btn = this.el("melo-install-btn");
             if (btn) btn.style.display = "";
             this.status(`Update available: v${up.version} (you have v${up.current}).`);
-          } else if (up) {
+          } else {
+            if (up && up.current) this.version = up.current;
             this.status("You are on the latest version.");
           }
         } else if (act === "install-update") {
@@ -561,7 +562,7 @@
           <div id="auth-work-extra" style="display:none;margin-top:10px">
             <p class="melo-acc-meta">Enter your email above and continue — if your organization runs its own portal (ADFS, Okta, Google SSO…), Melo routes you there automatically. Schools on Google should use “Continue with Google” with the school address.</p>
             <div class="melo-acc-actions" style="margin-top:8px">
-              <button class="btn-primary" data-melo-act="auth-work-sso">Continue to my organization’s sign-in</button>
+              <button class="btn btn-primary" data-melo-act="auth-work-sso">Continue to my organization’s sign-in</button>
               <button class="pill" data-melo-act="auth-work-imap">Use IMAP settings instead</button>
             </div>
             <div id="auth-imap-extra" style="display:none;margin-top:10px">

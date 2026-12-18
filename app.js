@@ -1230,7 +1230,20 @@ document.addEventListener("click", (ev) => {
   }
   if (act.startsWith("cat:")) { S.cat = act.slice(4); save(); renderChrome(); renderView(); return; }
   if (act === "clear-search") { S.q = ""; save(); renderChrome(); renderView(); return; }
-  if (act === "toggle-sidebar") { S.sidebarExpanded = !S.sidebarExpanded; save(); renderChrome(); return; }
+  if (act === "toggle-sidebar") {
+    S.sidebarExpanded = !S.sidebarExpanded;
+    save();
+    const appRoot = document.getElementById("app") || document.querySelector(".app");
+    if (appRoot) appRoot.dataset.collapsed = S.sidebarExpanded ? "0" : "1";
+    const t = document.querySelector(".sb-toggle");
+    if (t) {
+      t.innerHTML = icon(S.sidebarExpanded ? "chevronL" : "chevronR", 17);
+      const label = S.sidebarExpanded ? "Collapse sidebar" : "Expand sidebar";
+      t.setAttribute("aria-label", label);
+      t.title = label;
+    }
+    return;
+  }
   if (act === "cal-prev") { S.calOffset = (S.calOffset || 0) - 1; save(); renderChrome(); return; }
   if (act === "cal-next") { S.calOffset = (S.calOffset || 0) + 1; save(); renderChrome(); return; }
 

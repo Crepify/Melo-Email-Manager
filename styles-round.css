@@ -441,3 +441,11 @@
 @media (prefers-reduced-transparency: reduce) {
   .topbar, .sidebar { background: var(--bg-surface) !important; mask-image: none !important; }
 }
+
+/* motion stability pass: sidebar collapse animates width on stable DOM */
+.sidebar { overflow: hidden; transition: width .28s var(--ease), padding .28s var(--ease); }
+.main { min-width: 0; }
+.sidebar .sb-toggle svg { transition: transform var(--t-med) var(--ease); }
+@media (prefers-reduced-motion: reduce) {
+  .sidebar, .sidebar .sb-toggle svg { transition: none; }
+}
