@@ -77,7 +77,7 @@ check("writing/dictionary section", (q("#read-pane").innerHTML || "").includes("
 const backendSrc = fs.readFileSync(BASE + "backend.js", "utf8");
 check("backend offers Google + Microsoft connect", backendSrc.includes('data-melo-act="connect-google"') && backendSrc.includes('data-melo-act="connect-microsoft"'));
 check("connect buttons are never disabled", !/connect-google"\s*\$\{[^}]*disabled/.test(backendSrc) && !/connect-microsoft"\s*\$\{[^}]*disabled/.test(backendSrc));
-check("clicking connect without client ID guides setup", backendSrc.includes("we walk you through") && backendSrc.includes("steps are right above the field"));
+check("byo panel removed; microsoft setup is guided", !backendSrc.includes("use your own OAuth client") && !backendSrc.includes("melo-gid") && !backendSrc.includes("melo-gsec") && backendSrc.includes("melo-ms-setup") && backendSrc.includes("ms-setup-save") && backendSrc.includes("App registrations") && backendSrc.includes("we walk you through"));
 const mainSrc = fs.readFileSync(BASE + "src-tauri/src/main.rs", "utf8");
 check("google sign-in is plug and play (built-in client)", mainSrc.includes("BUILTIN_GOOGLE_CLIENT_ID") && mainSrc.includes("fn effective_client") && backendSrc.includes("built-in client automatically"));
 check("built-in client used at auth AND refresh", (mainSrc.match(/effective_client\(/g) || []).length >= 2);

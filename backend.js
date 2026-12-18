@@ -408,55 +408,39 @@
         <div class="group-title">Accounts</div>
         <div class="group">
           ${rows}
-          <div class="set-row">
+          <div class="set-row connect-row">
             <div class="set-lbl">
               <b>Connect via browser</b>
               <span>OAuth keeps tokens locally on this device. Add your email so your provider opens its own sign-in page directly — work or school accounts route straight to your organization.</span>
             </div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+            <div class="connect-controls">
               <input class="input" id="melo-hint-email" placeholder="you@example.com (optional)" aria-label="Your email for sign-in" style="width:210px">
               <button class="btn btn-primary" data-melo-act="connect-google">Google</button>
               <button class="btn btn-primary" data-melo-act="connect-microsoft">Microsoft</button>
             </div>
-            <div style="width:100%;color:var(--text-tertiary);font-size:12px;margin-top:2px">
-              Google works out of the box — just sign in. Microsoft needs a one-time free registration (click it and we walk you through).
-            </div>
-          </div>
-
-          <details class="disclosure" ${!acc("google_ready") && !acc("microsoft_ready") ? "open" : ""}>
-            <summary>Advanced: use your own OAuth client (optional) <span style="color:var(--text-tertiary);font-size:12px">most people can skip this</span></summary>
-            <div class="disclosure-body">
+            <div class="connect-note">Google works out of the box — sign-in uses Melo's built-in client automatically. Microsoft needs a one-time free registration (click it and we walk you through).</div>
+            <div class="disclosure-body" id="melo-ms-setup" style="display:none">
               <div class="set-lbl" style="margin:2px 0 12px">
-                <b>Most people don't need this — Google sign-in uses Melo's built-in client automatically.</b>
-                <span>Fill this in only if you want your own OAuth client (extra isolation, or recovery if the built-in one is ever rate-limited).</span>
+                <b>One-time Microsoft setup (free, about 3 minutes)</b>
+                <span>Microsoft requires every app to be registered, so you create one once — it stays yours. Google needs none of this.</span>
               </div>
               <div class="set-lbl" style="margin:2px 0 12px">
-                <b>Free, one time, about 2 minutes.</b>
                 <span>
-                  <b>Google:</b> open <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noreferrer">console.cloud.google.com/apis/credentials</a>
-                  &rarr; Create credentials &rarr; OAuth client ID &rarr; application type <b>Desktop app</b>.
-                  Then open the <a href="https://console.cloud.google.com/apis/credentials/consent" target="_blank" rel="noreferrer">consent screen</a>,
-                  keep it in <b>Testing</b>, and add your Gmail address under <b>Test users</b> (skip this and Google blocks sign-in).
-                  Paste the Client ID and secret below.<br>
-                  <b>Microsoft:</b> open <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">portal.azure.com &rarr; App registrations</a>
-                  &rarr; New registration &rarr; pick &ldquo;Accounts in any organizational directory and personal Microsoft accounts&rdquo;
-                  &rarr; copy the Application (client) ID below. No secret needed.
+                  <b>1.</b> Open <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">portal.azure.com &rarr; App registrations</a> &rarr; <b>New registration</b>.<br>
+                  <b>2.</b> Name it <b>Melo</b>; pick &ldquo;Accounts in any organizational directory and personal Microsoft accounts&rdquo;. <b>Redirect URI</b> &rarr; platform <b>Mobile and desktop applications</b> &rarr; <code>http://127.0.0.1:18923/oauth</code> &rarr; <b>Register</b>.<br>
+                  <b>3.</b> Copy the <b>Application (client) ID</b> from the Overview page and paste it below. No secret needed.
                 </span>
               </div>
-              <label class="field-lbl">Google Client ID
-                <input class="input" id="melo-gid" placeholder="optional — built-in client used when empty" value="${acc("google_ready") ? "••• saved" : ""}">
-              </label>
-              <label class="field-lbl">Google Client secret
-                <input class="input" id="melo-gsec" type="password" placeholder="GOCSPX-…" value="${acc("google_ready") ? "••• saved" : ""}">
-              </label>
               <label class="field-lbl">Microsoft Client ID
-                <input class="input" id="melo-mid" placeholder="00000000-…-…" value="${acc("microsoft_ready") ? "••• saved" : ""}">
+                <input class="input" id="melo-mid" placeholder="00000000-0000-0000-0000-000000000000">
               </label>
               <div>
-                <button class="btn btn-quiet" data-melo-act="save-signin">Save client IDs</button>
+                <button class="btn btn-primary" data-melo-act="ms-setup-save">Save &amp; continue to sign-in</button>
               </div>
             </div>
-          </details>
+          </div>
+          </div>
+
 
           <details class="disclosure">
             <summary>Custom IMAP &amp; SMTP <span style="color:var(--text-tertiary);font-size:12px">App password</span></summary>
@@ -548,29 +532,36 @@
       this.busy = true;
       el.disabled = true;
       try {
-        if (act === "save-signin") {
+if (act === "ms-setup-save") {
           this.status("Saving…");
-          const keepOr = (id) => {
-            const v = val(id);
-            return v.startsWith("•••") ? "__KEEP__" : v;
-          };
-          this.state = await invoke("save_signin_config", {
-            google_client_id: keepOr("melo-gid"),
-            google_client_secret: keepOr("melo-gsec"),
-            microsoft_client_id: keepOr("melo-mid"),
-          });
-          this.status("Sign-in setup saved. Click Google or Microsoft above to sign in.");
-          this.refresh();
+          const mid = val("melo-mid");
+          if (!mid) {
+            this.status("Paste the Application (client) ID first — it is on the Overview page of your app registration.");
+          } else {
+            this.state = await invoke("save_signin_config", {
+              google_client_id: "__KEEP__",
+              google_client_secret: "__KEEP__",
+              microsoft_client_id: mid,
+            });
+            this.status("Waiting for Microsoft sign-in in your browser…");
+            const begin = await invoke("oauth_begin", { provider: "microsoft", login_hint: val("melo-hint-email") });
+            await this.openUrl(begin.url);
+            this.state = await invoke("oauth_wait", { provider: "microsoft" });
+            this.status("Connected Microsoft. Syncing…");
+            await this.goLive();
+            this.refresh();
+          }
+        } else if (act === "connect-google" || act === "connect-microsoft") {
         } else if (act === "connect-google" || act === "connect-microsoft") {
           const provider = act === "connect-google" ? "google" : "microsoft";
           const ready = provider === "google" ? true : !!(this.state && this.state.microsoft_ready);
           const label = provider === "google" ? "Google" : "Microsoft";
-          if (!ready) {
-            const det = document.querySelector(".disclosure");
-            if (det) det.open = true;
+if (!ready) {
+            const box = this.el("melo-ms-setup");
+            if (box) box.style.display = "block";
             const field = this.el("melo-mid");
             if (field) { field.focus(); if (field.scrollIntoView) field.scrollIntoView({ block: "center" }); }
-            this.status("Almost there: Microsoft needs a one-time free app registration (2 minutes — steps are right above the field). Paste the client ID, click Save client IDs, then click Microsoft again.");
+            this.status("Almost there: Microsoft needs a one-time free app registration (about 3 minutes — steps are right below). Paste the client ID and press Save & continue.");
           } else {
             this.status(`Waiting for ${label} sign-in in your browser…`);
             const begin = await invoke("oauth_begin", { provider, login_hint: val("melo-hint-email") });
