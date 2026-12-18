@@ -418,15 +418,18 @@
               <button class="btn btn-primary" data-melo-act="connect-google">Google</button>
               <button class="btn btn-primary" data-melo-act="connect-microsoft">Microsoft</button>
             </div>
-            ${!acc("google_ready") && !acc("microsoft_ready") ? `
             <div style="width:100%;color:var(--text-tertiary);font-size:12px;margin-top:2px">
-              First time here? Clicking Google or Microsoft walks you through the free 2-minute client setup below.
-            </div>` : ""}
+              Google works out of the box — just sign in. Microsoft needs a one-time free registration (click it and we walk you through).
+            </div>
           </div>
 
           <details class="disclosure" ${!acc("google_ready") && !acc("microsoft_ready") ? "open" : ""}>
-            <summary>OAuth client setup (one-time) <span style="color:var(--text-tertiary);font-size:12px">Google / Microsoft</span></summary>
+            <summary>Advanced: use your own OAuth client (optional) <span style="color:var(--text-tertiary);font-size:12px">most people can skip this</span></summary>
             <div class="disclosure-body">
+              <div class="set-lbl" style="margin:2px 0 12px">
+                <b>Most people don't need this — Google sign-in uses Melo's built-in client automatically.</b>
+                <span>Fill this in only if you want your own OAuth client (extra isolation, or recovery if the built-in one is ever rate-limited).</span>
+              </div>
               <div class="set-lbl" style="margin:2px 0 12px">
                 <b>Free, one time, about 2 minutes.</b>
                 <span>
@@ -441,7 +444,7 @@
                 </span>
               </div>
               <label class="field-lbl">Google Client ID
-                <input class="input" id="melo-gid" placeholder="xxxx.apps.googleusercontent.com" value="${acc("google_ready") ? "••• saved" : ""}">
+                <input class="input" id="melo-gid" placeholder="optional — built-in client used when empty" value="${acc("google_ready") ? "••• saved" : ""}">
               </label>
               <label class="field-lbl">Google Client secret
                 <input class="input" id="melo-gsec" type="password" placeholder="GOCSPX-…" value="${acc("google_ready") ? "••• saved" : ""}">
@@ -560,14 +563,14 @@
           this.refresh();
         } else if (act === "connect-google" || act === "connect-microsoft") {
           const provider = act === "connect-google" ? "google" : "microsoft";
-          const ready = provider === "google" ? this.state.google_ready : this.state.microsoft_ready;
+          const ready = provider === "google" ? true : !!(this.state && this.state.microsoft_ready);
           const label = provider === "google" ? "Google" : "Microsoft";
           if (!ready) {
             const det = document.querySelector(".disclosure");
             if (det) det.open = true;
-            const field = this.el(provider === "google" ? "melo-gid" : "melo-mid");
+            const field = this.el("melo-mid");
             if (field) { field.focus(); if (field.scrollIntoView) field.scrollIntoView({ block: "center" }); }
-            this.status(`Almost there: paste your ${label} client ID below (free, 2 minutes — steps are right above the fields), click Save client IDs, then click ${label} again.`);
+            this.status("Almost there: Microsoft needs a one-time free app registration (2 minutes — steps are right above the field). Paste the client ID, click Save client IDs, then click Microsoft again.");
           } else {
             this.status(`Waiting for ${label} sign-in in your browser…`);
             const begin = await invoke("oauth_begin", { provider, login_hint: val("melo-hint-email") });

@@ -99,6 +99,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          MELO_GOOGLE_CLIENT_ID: ${{ secrets.MELO_GOOGLE_CLIENT_ID }}
+          MELO_GOOGLE_CLIENT_SECRET: ${{ secrets.MELO_GOOGLE_CLIENT_SECRET }}
         with:
           tagName: ${{ needs.version.outputs.tag }}
           releaseName: Melo ${{ needs.version.outputs.tag }}

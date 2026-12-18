@@ -42,6 +42,31 @@ fn now_secs() -> i64 {
 }
 
 /// Resolve account credentials + fresh OAuth token WITHOUT holding `state.inner` across network I/O.
+// Built-in OAuth client: sign-in works out of the box with zero setup (the same
+// model Thunderbird, Spark and other desktop mail clients use). The values are
+// injected at build time from CI secrets — a desktop client ID/secret is public
+// by design (PKCE + loopback redirect), but kept out of the source tree. A
+// client ID saved in Settings overrides this (advanced / recovery path). The
+// same effective client must be used at authorization AND at token refresh.
+const BUILTIN_GOOGLE_CLIENT_ID: &str = match option_env!("MELO_GOOGLE_CLIENT_ID") {
+    Some(s) => s,
+    None => "",
+};
+const BUILTIN_GOOGLE_CLIENT_SECRET: &str = match option_env!("MELO_GOOGLE_CLIENT_SECRET") {
+    Some(s) => s,
+    None => "",
+};
+
+fn effective_client(google_id: &str, google_secret: &str, ms_id: &str, provider: &str) -> (String, String) {
+    match provider {
+        "google" => (
+            if google_id.trim().is_empty() { BUILTIN_GOOGLE_CLIENT_ID.to_string() } else { google_id.to_string() },
+            if google_secret.trim().is_empty() { BUILTIN_GOOGLE_CLIENT_SECRET.to_string() } else { google_secret.to_string() },
+        ),
+        _ => (ms_id.to_string(), String::new()),
+    }
+}
+
 fn resolve_account_auth(state: &State<'_, AppCore>, account_id: i64) -> CmdResult<ResolvedAuth> {
     let (email, provider, mut creds, client_id, client_secret) = {
         let core = state.inner.lock().unwrap();
@@ -57,10 +82,12 @@ fn resolve_account_auth(state: &State<'_, AppCore>, account_id: i64) -> CmdResul
                 a["provider"].as_str().unwrap_or("").to_string(),
             )
         };
-        let (cid, csec) = match provider.as_str() {
-            "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
-            _ => (core.config.microsoft_client_id.clone(), String::new()),
-        };
+        let (cid, csec) = effective_client(
+            &core.config.google_client_id,
+            &core.config.google_client_secret,
+            &core.config.microsoft_client_id,
+            &provider,
+        );
         let creds = core
             .creds
             .tokens
@@ -127,16 +154,19 @@ fn oauth_begin(state: State<'_, AppCore>, provider: String, login_hint: String) 
     let (client_id, client_secret) = {
         let core = state.inner.lock().unwrap();
         match provider.as_str() {
-            "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
-            "microsoft" => (core.config.microsoft_client_id.clone(), String::new()),
+            "google" | "microsoft" => effective_client(
+                &core.config.google_client_id,
+                &core.config.google_client_secret,
+                &core.config.microsoft_client_id,
+                provider.as_str(),
+            ),
             other => return Err(format!("unknown provider {other}")),
         }
     };
     if client_id.is_empty() {
-        return Err(format!(
-            "paste your {} Client ID in Settings → Sign-in first",
-            provider
-        ));
+        return Err(
+            "Microsoft needs a one-time free app registration. Open Settings -> Accounts and follow the steps under 'Advanced: use your own OAuth client'.".to_string(),
+        );
     }
     let pkce = oauth::new_pkce();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
