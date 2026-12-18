@@ -138,6 +138,7 @@ ul { list-style: none; }
 
 /* ---------- three-pane workspace shell ---------- */
 .shell {
+  transition: grid-template-columns 300ms var(--ease-out);
   display: grid;
   grid-template-columns: 224px 364px minmax(0, 1fr);
   height: 100vh;
@@ -178,7 +179,7 @@ ul { list-style: none; }
 }
 .brand-mark {
   width: 28px; height: 28px; border-radius: 8px; flex: none;
-  background: var(--accent); color: var(--accent-on);
+  background: #2d3540; color: #fff;
   display: grid; place-items: center;
   font-weight: 700; font-size: 14px; letter-spacing: -0.02em;
 }
@@ -200,7 +201,8 @@ ul { list-style: none; }
   height: 38px; padding: 0 14px; border-radius: var(--r-md);
   background: var(--accent); color: var(--accent-on);
   font-weight: 600; font-size: 13.5px; letter-spacing: -0.005em;
-  transition: background var(--t-fast) var(--ease-out), transform var(--t-press) ease-out;
+  transition: background var(--t-fast) var(--ease-out), transform var(--t-press) ease-out,
+              width 300ms var(--ease-out), height 300ms var(--ease-out), padding 300ms var(--ease-out);
   margin-bottom: 6px;
 }
 .compose-btn:hover { background: var(--accent-hover); }
@@ -220,7 +222,8 @@ ul { list-style: none; }
   color: var(--text-secondary); font-size: 13.5px; font-weight: 500;
   text-align: left;
   transition: background var(--t-fast) var(--ease-out), color var(--t-fast) var(--ease-out),
-              transform var(--t-press) ease-out;
+              transform var(--t-press) ease-out,
+              width 300ms var(--ease-out), min-height 300ms var(--ease-out), padding 300ms var(--ease-out);
 }
 .nav-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 .nav-btn:active { transform: scale(0.98); }
@@ -253,12 +256,24 @@ ul { list-style: none; }
 
 /* collapsed rail */
 .shell[data-collapsed="1"] .rail { padding: 14px 8px 12px; align-items: center; }
+.shell[data-collapsed="1"] .brand-mark { display: none; }
 .shell[data-collapsed="1"] .brand-name,
-.shell[data-collapsed="1"] .brand-mark,
 .shell[data-collapsed="1"] .compose-btn .nav-txt,
 .shell[data-collapsed="1"] .rail-section,
 .shell[data-collapsed="1"] .nav-btn .nav-txt,
-.shell[data-collapsed="1"] .nav-btn .nav-count { display: none; }
+.shell[data-collapsed="1"] .nav-btn .nav-count {
+  opacity: 0; max-width: 0; overflow: hidden; white-space: nowrap;
+  margin: 0; padding: 0; pointer-events: none;
+}
+.shell .brand-name,
+.shell .compose-btn .nav-txt,
+.shell .rail-section,
+.shell .nav-btn .nav-txt,
+.shell .nav-btn .nav-count {
+  max-width: 240px;
+  transition: opacity 160ms ease, max-width 300ms var(--ease-out);
+}
+.settings-back { margin-bottom: 8px; }
 .shell[data-collapsed="1"] .rail-head { justify-content: center; padding: 2px 0 8px; width: 100%; }
 .shell[data-collapsed="1"] .compose-btn { width: 40px; height: 40px; padding: 0; }
 .shell[data-collapsed="1"] .nav-btn { justify-content: center; width: 40px; padding: 0; min-height: 36px; }

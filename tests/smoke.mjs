@@ -133,6 +133,59 @@ try {
   console.log("FAIL  backend behavior pass threw");
 }
 
+/* --- v0.5.4 UI batch contracts --- */
+const stylesCss = fs.readFileSync(BASE + "styles.css", "utf8");
+const appSrc = fs.readFileSync(BASE + "app.js", "utf8");
+check("Microsoft walkthrough says which account to register with", backendSrc.includes("any personal Microsoft account") && backendSrc.includes("different account than the one you will sign in to Melo with"));
+check("sidebar collapse animates (grid transition)", stylesCss.includes("transition: grid-template-columns 300ms"));
+check("collapsed rail fades labels (no display:none on nav labels)", stylesCss.includes('.shell[data-collapsed="1"] .brand-mark { display: none; }') && stylesCss.includes("opacity: 0; max-width: 0"));
+check("brand mark matches app icon (ink tile)", stylesCss.includes("background: #2d3540"));
+check("app icon ships with alpha channel", fs.readFileSync(BASE + "images/app-icon.png")[25] === 6);
+check("bundler icons ship with alpha channel", fs.readFileSync(BASE + "src-tauri/icons/icon.png")[25] === 6);
+check("settings Go Back control exists", appSrc.includes('data-act="settings-back"'));
+
+/* --- desktop path: settings wrap containment (stray-div regression) --- */
+try {
+  const ddom = new JSDOM(html, { url: "http://localhost:4173/", runScripts: "outside-only", pretendToBeVisual: true });
+  const dw = ddom.window;
+  dw.matchMedia = dw.matchMedia || (() => ({ matches: false, addListener() {}, removeListener() {}, addEventListener() {}, removeEventListener() {} }));
+  dw.render = () => {};
+  dw.__TAURI__ = {
+    core: { invoke: async (cmd) => {
+      if (cmd === "core_status") return { accounts: [], google_ready: true, microsoft_ready: false, version: "9.9.9", ai_provider: "ollama", ollama_model: "llama3.2:3b", has_cloud_key: false };
+      if (cmd === "update_check") return { version: "", current: "9.9.9" };
+      return {};
+    } },
+    opener: { openUrl: async () => {} },
+  };
+  const drun = (file, transform = (x) => x) => { dw.eval(transform(fs.readFileSync(BASE + file, "utf8"))); };
+  drun("data.js");
+  drun("agent.js", (x) => x.replace("export const Agent", "const Agent") + "\nwindow.__Agent = Agent;");
+  drun("backend.js");
+  drun("app.js", (x) => x.replace('import { Agent } from "./agent.js";', "const Agent = window.__Agent;"));
+  await wait(80);
+  const dclick = (act) => { const el = Array.from(dw.document.querySelectorAll("[data-act]")).find((x) => x.dataset.act === act); if (el) el.click(); return !!el; };
+  check("desktop: rail offers settings", dclick("nav:settings"));
+  await wait(60);
+  const rp = dw.document.getElementById("read-pane");
+  const wrapEl = rp && rp.firstElementChild;
+  check("desktop settings: single settings-wrap child", !!wrapEl && rp.children.length === 1 && wrapEl.classList.contains("settings-wrap"));
+  const dtitles = wrapEl ? Array.from(wrapEl.querySelectorAll(".group-title")).map((e) => e.textContent.trim()) : [];
+  check("desktop settings: all sections inside wrap", ["Accounts", "AI provider", "Updates"].every((t) => dtitles.includes(t)) && dtitles.some((t) => t.startsWith("Writing")) && wrapEl.innerHTML.includes("Personal dictionary"));
+  check("desktop settings: status line inside wrap", !!wrapEl.querySelector("#melo-status"));
+  const secHTML = dw.MELO.settingsSection();
+  const opens = (secHTML.match(/<div\b/g) || []).length;
+  const closes = (secHTML.match(/<\/div>/g) || []).length;
+  check("settingsSection div balance (" + opens + "/" + closes + ")", opens === closes && opens > 10);
+  const backBtn = wrapEl.querySelector('[data-act="settings-back"]');
+  check("settings Go Back button renders", !!backBtn);
+  if (backBtn) { backBtn.click(); await wait(60); }
+  check("Go Back exits settings", !dw.document.getElementById("read-pane").innerHTML.includes("settings-wrap"));
+} catch (e) {
+  errors.push("desktop settings pass THREW: " + (e && e.stack || e));
+  console.log("FAIL  desktop settings pass threw");
+}
+
 /* --- final --- */
 console.log("");
 if (errors.length) {

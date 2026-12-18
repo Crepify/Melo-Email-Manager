@@ -1,0 +1,9 @@
+[Desktop Entry]
+Categories=Office;
+Comment=Human-first email client
+Exec=melo
+StartupWMClass=melo
+Icon=melo
+Name=Melo
+Terminal=false
+Type=Application

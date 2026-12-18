@@ -500,6 +500,7 @@ function settingsView() {
   return `
   <div class="settings-wrap">
     <div class="settings-header">
+      <button class="btn btn-quiet settings-back" data-act="settings-back" aria-label="Go back">&larr; Go back</button>
       <h1>Settings</h1>
       <p>Keep only what makes reading and replying quieter.</p>
     </div>
@@ -967,7 +968,16 @@ document.addEventListener("click", (ev) => {
   const act = t.dataset.act;
   window.__meloLastTrigger = t;
 
+  if (act === "settings-back") {
+    S.route = (S._backRoute && S._backRoute !== "settings") ? S._backRoute : "inbox";
+    S.selectedId = null;
+    S.mobilePane = "list";
+    save();
+    render();
+    return;
+  }
   if (act.startsWith("nav:")) {
+    if (act === "nav:settings" && S.route !== "settings") S._backRoute = S.route;
     S.route = act.slice(4);
     S.selectedId = null;
     S.mobilePane = "list";

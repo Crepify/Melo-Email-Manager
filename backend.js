@@ -434,6 +434,7 @@
               </div>
               <div class="set-lbl" style="margin:2px 0 12px">
                 <span>
+                  <b>Tip:</b> Sign in to the portal with any personal Microsoft account (e.g. @outlook.com) &mdash; it is only used once to register the app, so it can be a different account than the one you will sign in to Melo with. Work and school accounts can still sign in later.<br>
                   <b>1.</b> Open <a href="https://portal.azure.com/#view/Microsoft_AAD_RegisteredApps/ApplicationsListBlade" target="_blank" rel="noreferrer">portal.azure.com &rarr; App registrations</a> &rarr; <b>New registration</b>.<br>
                   <b>2.</b> Name it <b>Melo</b>; pick &ldquo;Accounts in any organizational directory and personal Microsoft accounts&rdquo;. <b>Redirect URI</b> &rarr; platform <b>Mobile and desktop applications</b> &rarr; <code>http://127.0.0.1:18923/oauth</code> &rarr; <b>Register</b>.<br>
                   <b>3.</b> Copy the <b>Application (client) ID</b> from the Overview page and paste it below. No secret needed.
@@ -462,7 +463,6 @@
               </div>
             </div>
           </details>
-        </div>
         <div id="melo-status" style="margin-top:8px;padding-left:4px;font-size:12.5px;color:var(--text-secondary)"></div>
       </section>
 
