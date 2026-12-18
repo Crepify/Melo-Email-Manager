@@ -1,3 +1,5 @@
+<p align="center"><img src="branding/wordmark.png" alt="Melo — quiet mail" width="360"></p>
+
 # Melo: prototype v3.6 "Daylight Round"
 
 A working prototype of **Melo**, the human-first email client: one calm place for every
