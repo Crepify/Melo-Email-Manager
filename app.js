@@ -887,6 +887,7 @@ function openSchedule() {
 function sendMail(scheduled) {
   const cs = composeState;
   if (!cs.to.trim()) { toast("Add a recipient first"); return; }
+  if (window.MELO && window.MELO.live && !scheduled) { window.MELO.send(cs); }
   const body = cs.body.replace(/\{\{(\w+)\}\}/g, (m, w) => ((cs.fields && cs.fields[w]) || ""));
   const a = acct(cs.from);
   D.emails.unshift({

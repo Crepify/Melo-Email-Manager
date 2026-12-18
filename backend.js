@@ -1,16 +1,118 @@
 /* backend.js — bridge to the real backend (melo-core via Tauri invoke).
-   Demo mode until an account is connected; every action is a user button. */
+   Desktop (invoke available): REAL mail only — no dummy data, ever.
+   Browser preview (no invoke): sample data stays for design previews. */
 (function () {
   const invoke =
     (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) || null;
 
+  const FOLDER_MAP = {
+    inbox: "INBOX",
+    sent: "Sent",
+    drafts: "Drafts",
+    archive: "Archive",
+    junk: "Junk",
+    deleted: "Trash",
+  };
+
+  const CATEGORY_RULES = [
+    ["urgent", /\b(urgent|asap|action required|final reminder|deadline|immediately)\b/i],
+    ["money", /\b(invoice|payment|receipt|refund|billing|salary|payroll|transaction)\b/i],
+    ["work", /\b(meeting|standup|review|sprint|deploy|report|proposal|interview|agenda)\b/i],
+    ["school", /\b(assignment|exam|course|lecture|homework|semester|syllabus|professor)\b/i],
+    ["news", /\b(newsletter|digest|weekly update|unsubscribe|digest)\b/i],
+  ];
+
+  function guessCategory(r, folder) {
+    if (folder === "junk") return "news";
+    const hay = `${r.subject || ""} ${r.fromAddr || ""} ${r.preview || ""}`;
+    for (const [id, re] of CATEGORY_RULES) if (re.test(hay)) return id;
+    return "personal";
+  }
+
+  const HUES = ["#5b8af5", "#7b6ef6", "#2f9e6e", "#c2683a", "#b04a6e", "#3a8fa8"];
+  function hueFor(email) {
+    let h = 0;
+    for (const c of String(email)) h = (h * 31 + c.charCodeAt(0)) % 997;
+    return HUES[h % HUES.length];
+  }
+  function initialsFor(a) {
+    const base = (a.display_name || a.email || "?").trim();
+    const parts = base.split(/[\s@._-]+/).filter(Boolean);
+    return ((parts[0] || "?")[0] + (parts[1] ? parts[1][0] : "")).toUpperCase();
+  }
+  function fmtWhen(dateStr) {
+    const d = new Date(dateStr);
+    if (isNaN(d)) return { time: "", day: "" };
+    const now = new Date();
+    const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const diff = Math.round((today - day) / 86400000);
+    const label =
+      diff === 0 ? "Today" : diff === 1 ? "Yesterday" :
+      diff < 7 ? d.toLocaleDateString("en-US", { weekday: "long" }) :
+      d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    return { time: d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), day: label };
+  }
+  function stripHtml(html) {
+    return String(html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+  }
+  function toAppMsg(r, account, folder) {
+    const body = r.bodyText && r.bodyText.trim() ? r.bodyText : stripHtml(r.bodyHtml);
+    const when = fmtWhen(r.date);
+    return {
+      id: "live-" + r.id,
+      accountId: account.id,
+      folder,
+      category: guessCategory(r, folder),
+      fromName: r.fromName || r.fromAddr || "(unknown)",
+      fromEmail: r.fromAddr || "",
+      subject: r.subject || "(no subject)",
+      preview: r.preview || body.slice(0, 140),
+      body: body || r.preview || "(empty message)",
+      time: when.time,
+      day: when.day,
+      dateRaw: r.date || "",
+      unread: !String(r.flags || "").includes("seen"),
+      starred: false,
+      flagged: false,
+      attachments: [],
+      _live: { accountId: account.id, folder: FOLDER_MAP[folder], uid: r.uid, id: r.id },
+    };
+  }
+  function computeWeek(msgs) {
+    const days = [];
+    const now = new Date();
+    const counts = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      days.push(d.toLocaleDateString("en-US", { weekday: "short" }).slice(0, 2));
+      counts.push(0);
+    }
+    for (const m of msgs) {
+      const t = Date.parse(m.dateRaw || "");
+      if (isNaN(t)) continue;
+      const d = new Date(t);
+      for (let i = 0; i < 7; i++) {
+        const bucket = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - i));
+        if (d.getFullYear() === bucket.getFullYear() && d.getMonth() === bucket.getMonth() && d.getDate() === bucket.getDate()) {
+          counts[i] += 1;
+          break;
+        }
+      }
+    }
+    const max = Math.max(1, ...counts);
+    return days.map((d, i) => ({ d, v: Math.round((counts[i] / max) * 100) }));
+  }
+
   const MELO = {
     available: !!invoke,
+    live: false,
     state: null,
     error: "",
     busy: false,
     pendingUpdate: null,
     version: "",
+    _msgById: null,
 
     async probe() {
       if (!invoke) return;
@@ -25,6 +127,105 @@
       }
     },
 
+    /* ---------- live mail engine ---------- */
+    async goLive() {
+      const D = window.MELO_DATA;
+      if (!D) return;
+      const accounts = (this.state && this.state.accounts) || [];
+      // Desktop = real mail only. Zero accounts = honest empty states, never dummy mail.
+      const mappedAccounts = accounts.map((a) => ({
+        id: a.id,
+        name: a.display_name || a.email.split("@")[0],
+        email: a.email,
+        hue: hueFor(a.email),
+        initials: initialsFor(a),
+      }));
+      D.accounts = mappedAccounts.length
+        ? mappedAccounts
+        : [{ id: "none", name: "No account yet", email: "Connect one in Settings", hue: "#8a93a6", initials: "–" }];
+      await this.loadAll();
+      this.live = true;
+      this.rerender();
+      // background sync (refreshes cache, then re-renders once more)
+      try {
+        for (const a of accounts) await invoke("sync_account", { account_id: a.id });
+        await this.loadAll();
+        this.rerender();
+      } catch (e) { /* cache still shown; error surfaced in Settings */ }
+    },
+
+    async loadAll() {
+      const D = window.MELO_DATA;
+      const accounts = (this.state && this.state.accounts) || [];
+      let all = [];
+      for (const a of accounts) {
+        for (const folder of Object.keys(FOLDER_MAP)) {
+          try {
+            const rows = await invoke("list_messages", {
+              account_id: a.id,
+              folder: FOLDER_MAP[folder],
+              limit: 200,
+              offset: 0,
+              q: "",
+            });
+            const mapped = rows.map((r) => toAppMsg(r, a, folder));
+            all = all.concat(mapped);
+          } catch (e) { /* folder may not exist on server yet */ }
+        }
+      }
+      all.sort((x, y) => (y._live.id || 0) - (x._live.id || 0));
+      D.emails = all;
+      D.weekStats = computeWeek(all);
+      D.watchlist = [];
+      D.watchNotes = [];
+      D.freeSlots = [];
+      this._msgById = new Map(all.map((m) => [m.id, m]));
+    },
+
+    rerender() {
+      if (typeof renderChrome === "function") renderChrome();
+      if (typeof renderView === "function") renderView();
+    },
+
+    async markSeen(e) {
+      if (!e || !e._live) return;
+      e.unread = false;
+      try {
+        await invoke("mark_seen", {
+          account_id: e._live.accountId,
+          folder: e._live.folder,
+          uid: e._live.uid,
+          seen: true,
+        });
+      } catch (err) { /* keep UI state; server flag retries on next sync */ }
+      this.rerender();
+    },
+
+    /* fire-and-forget real send; sendMail() keeps its optimistic UI */
+    async send(cs) {
+      const accountId = Number(cs.from);
+      const body = cs.body.replace(/\{\{(\w+)\}\}/g, (m, w) => ((cs.fields && cs.fields[w]) || ""));
+      try {
+        await invoke("send_email", {
+          account_id: accountId,
+          to: cs.to,
+          cc: cs.cc || "",
+          subject: cs.subject || "(no subject)",
+          body_text: body,
+          body_html: "",
+        });
+        if (typeof toast === "function") toast("Sent via SMTP");
+        try {
+          await invoke("sync_account", { account_id: accountId });
+          await this.loadAll();
+          this.rerender();
+        } catch (e) {}
+      } catch (err) {
+        if (typeof toast === "function") toast("Send failed: " + String(err), null);
+      }
+    },
+
+    /* ---------- settings panel + updates (unchanged surface) ---------- */
     el(id) {
       return document.getElementById(id);
     },
@@ -33,7 +234,7 @@
       const s = this.el("melo-status");
       if (s) {
         s.textContent = msg || "";
-        s.style.color = isError ? "var(--critical, #e5484d)" : "var(--text-secondary, #9aa3b2)";
+        s.style.color = isError ? "var(--danger)" : "var(--text-secondary)";
       }
     },
 
@@ -59,7 +260,7 @@
         <div class="melo-acc-row">
           <div>
             <div class="melo-acc-mail">${a.email}</div>
-            <div class="melo-acc-meta">${a.provider} · ${a.display_name || "connected"}</div>
+            <div class="melo-acc-meta">${a.provider} · connected</div>
           </div>
           <div class="melo-acc-actions">
             <button class="pill" data-melo-act="sync" data-id="${a.id}">Sync now</button>
@@ -68,7 +269,7 @@
         </div>`
             )
             .join("")
-        : `<div class="melo-acc-meta">No real accounts yet — the app is running on demo data.</div>`;
+        : `<div class="melo-acc-meta">No real accounts connected. Add one below — the inbox fills with your real mail.</div>`;
 
       return `
       <div class="card" style="grid-column:1/-1">
@@ -89,6 +290,7 @@
           </div>
           <div class="melo-acc-meta">Melo checks quietly at launch and never installs without your click.</div>
         </div>
+
         <h3 style="margin:18px 0 8px;font-size:13px">Sign-in setup (one-time)</h3>
         <div class="melo-form">
           <label>Google Client ID
@@ -136,10 +338,6 @@
         </div>
         <p class="melo-acc-meta">Install Ollama: <code>curl -fsSL https://ollama.com/install.sh | sh</code> then <code>ollama pull llama3.2:3b</code></p>
       </div>`;
-    },
-
-    refresh() {
-      if (window.render) window.render();
     },
 
     async silentUpdateCheck() {
@@ -190,6 +388,7 @@
           await this.openUrl(begin.url);
           this.state = await invoke("oauth_wait", { provider });
           this.status(`Connected ${provider}. Syncing…`);
+          await this.goLive();
           this.refresh();
         } else if (act === "add-password") {
           this.state = await invoke("add_password_account", {
@@ -201,14 +400,18 @@
             smtp_port: 587,
           });
           this.status("Account added.");
+          await this.goLive();
           this.refresh();
         } else if (act === "remove") {
           this.state = await invoke("remove_account", { id: Number(el.getAttribute("data-id")) });
           this.status("Account removed.");
+          await this.goLive();
           this.refresh();
         } else if (act === "sync") {
           this.status("Syncing mail…");
           this.state = await invoke("sync_account", { account_id: Number(el.getAttribute("data-id")) });
+          await this.loadAll();
+          this.rerender();
           const synced = (this.state.synced || []).map((s) => `${s.folder}: ${s.new} new`).join(", ");
           this.status(synced ? `Sync done — ${synced}` : "Sync done.");
           this.refresh();
@@ -249,7 +452,7 @@
             const btn = this.el("melo-install-btn");
             if (btn) btn.style.display = "";
             this.status(`Update available: v${up.version} (you have v${up.current}).`);
-          } else {
+          } else if (up) {
             this.status("You are on the latest version.");
           }
         } else if (act === "install-update") {
@@ -261,6 +464,11 @@
       }
       this.busy = false;
       el.disabled = false;
+    },
+
+    refresh() {
+      if (window.render) window.render();
+      else this.rerender();
     },
   };
 
@@ -274,7 +482,21 @@
         MELO.handleAct(el);
       }
     });
-    MELO.probe();
-    MELO.silentUpdateCheck();
+    // mark real mail read the moment a row opens (server flag synced in background)
+    document.addEventListener("click", (e) => {
+      const el = e.target && e.target.closest ? e.target.closest('[data-act^="open:"]') : null;
+      if (el && MELO.live && MELO._msgById) {
+        const msg = MELO._msgById.get(el.getAttribute("data-act").slice(5));
+        if (msg && msg.unread) MELO.markSeen(msg);
+      }
+    }, true);
+    // Boot: real mail only. Zero accounts = honest empty states (no dummy data).
+    (async () => {
+      await MELO.probe();
+      try {
+        await MELO.goLive();
+      } catch (e) { /* settings show the error */ }
+      MELO.silentUpdateCheck();
+    })();
   }
 })();
