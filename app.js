@@ -1087,7 +1087,7 @@ function openReader(id) {
       </div>
       <div class="modal-foot">
         <button class="btn btn-ghost" data-act="star:${e.id}">${icon("star", 15)} Star</button>
-        <button class="btn btn-ghost" data-act="archive:${e.id}">Archive</button>
+        <button class="btn btn-ghost" data-act="archive:${e.id}">${icon("file", 15)} Archive</button>
         <div class="spacer"></div>
         <button class="btn btn-primary btn-nested" data-act="reply:${e.id}">Reply<span class="nested-ic">${icon("send", 13)}</span></button>
       </div>

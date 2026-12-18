@@ -5,6 +5,7 @@
 use melo_core::{ai, config, db, mail, oauth, Core, CoreResult};
 use std::sync::Mutex;
 use tauri::State;
+use tauri_plugin_updater::UpdaterExt;
 
 type CmdResult<T> = Result<T, String>;
 
@@ -424,10 +425,44 @@ fn ai_complete(state: State<'_, AppCore>, system: String, prompt: String) -> Cmd
     ))
 }
 
+#[tauri::command]
+async fn update_check(app: tauri::AppHandle) -> CmdResult<Option<serde_json::Value>> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await {
+        Ok(Some(u)) => Ok(Some(serde_json::json!({
+            "version": u.version,
+            "current": u.current_version,
+            "body": u.body,
+            "date": u.date.map(|d| d.to_string()),
+        }))),
+        Ok(None) => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Download, verify signature, install, relaunch. User-button only.
+#[tauri::command]
+async fn update_install(app: tauri::AppHandle) -> CmdResult<()> {
+    let updater = app.updater().map_err(|e| e.to_string())?;
+    match updater.check().await {
+        Ok(Some(update)) => {
+            update
+                .download_and_install(|_chunk, _total| {}, || {})
+                .await
+                .map_err(|e| e.to_string())?;
+            update.restart_after_install().map_err(|e| e.to_string())?;
+            Ok(())
+        }
+        Ok(None) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 fn main() {
     let core = Core::open().expect("melo-core failed to open");
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(AppCore { inner: Mutex::new(core), pending: Mutex::new(None) })
         .invoke_handler(tauri::generate_handler![
             core_status,
@@ -444,6 +479,8 @@ fn main() {
             save_ai_config,
             ai_status,
             ai_complete,
+            update_check,
+            update_install,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Melo");

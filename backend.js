@@ -9,12 +9,17 @@
     state: null,
     error: "",
     busy: false,
+    pendingUpdate: null,
+    version: "",
 
     async probe() {
       if (!invoke) return;
       try {
         this.state = await invoke("core_status");
         this.error = "";
+        if (window.__TAURI__ && window.__TAURI__.app && window.__TAURI__.app.getVersion) {
+          try { this.version = await window.__TAURI__.app.getVersion(); } catch (e) {}
+        }
       } catch (e) {
         this.error = String(e);
       }
@@ -75,6 +80,15 @@
         <div class="melo-acc-list">${rows}</div>
         <div id="melo-status" class="melo-acc-meta"></div>
 
+        <h3 style="margin:18px 0 8px;font-size:13px">Updates</h3>
+        <div class="melo-form">
+          <div class="melo-acc-meta">Version ${this.version || "…"}</div>
+          <div class="melo-acc-actions">
+            <button class="pill" data-melo-act="check-update">Check for updates</button>
+            <button class="pill" id="melo-install-btn" data-melo-act="install-update" style="display:none">Download &amp; restart</button>
+          </div>
+          <div class="melo-acc-meta">Melo checks quietly at launch and never installs without your click.</div>
+        </div>
         <h3 style="margin:18px 0 8px;font-size:13px">Sign-in setup (one-time)</h3>
         <div class="melo-form">
           <label>Google Client ID
@@ -126,6 +140,31 @@
 
     refresh() {
       if (window.render) window.render();
+    },
+
+    async silentUpdateCheck() {
+      if (!this.available) return;
+      try {
+        const up = await invoke("update_check");
+        if (up && up.version) {
+          this.pendingUpdate = up;
+          this.showUpdatePill(up.version);
+        }
+      } catch (e) { /* offline — stay quiet */ }
+    },
+
+    showUpdatePill(version) {
+      if (document.getElementById("melo-update-pill")) return;
+      const pill = document.createElement("button");
+      pill.id = "melo-update-pill";
+      pill.textContent = `Update ready: v${version} — Install`;
+      pill.style.cssText =
+        "position:fixed;right:18px;bottom:18px;z-index:9999;padding:10px 16px;border-radius:999px;border:1px solid var(--accent);background:var(--bg-surface);color:var(--text-primary);font:600 13px/1 var(--font-sans);cursor:pointer;box-shadow:0 8px 24px rgba(0,0,0,.18)";
+      pill.addEventListener("click", async () => {
+        pill.textContent = "Downloading…";
+        try { await invoke("update_install"); } catch (e) { pill.textContent = String(e); }
+      });
+      document.body.appendChild(pill);
     },
 
     async handleAct(el) {
@@ -196,6 +235,20 @@
           } else {
             this.status(st.has_cloud_key ? `Cloud ready — model ${st.cloud_model}.` : "No cloud API key saved yet.", !st.has_cloud_key);
           }
+        } else if (act === "check-update") {
+          this.status("Checking for updates…");
+          const up = await invoke("update_check");
+          if (up && up.version) {
+            this.pendingUpdate = up;
+            const btn = this.el("melo-install-btn");
+            if (btn) btn.style.display = "";
+            this.status(`Update available: v${up.version} (you have v${up.current}).`);
+          } else {
+            this.status("You are on the latest version.");
+          }
+        } else if (act === "install-update") {
+          this.status("Downloading update… Melo restarts when it is ready.");
+          await invoke("update_install");
         }
       } catch (e) {
         this.status(String(e), true);
@@ -216,5 +269,6 @@
       }
     });
     MELO.probe();
+    MELO.silentUpdateCheck();
   }
 })();
