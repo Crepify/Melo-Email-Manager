@@ -237,7 +237,13 @@
           }
         } else if (act === "check-update") {
           this.status("Checking for updates…");
-          const up = await invoke("update_check");
+          let up = null;
+          try {
+            up = await invoke("update_check");
+          } catch (err) {
+            this.status("Could not reach the update server. If the repo is private, make it public (Settings on github.com) or use the app-download page.", true);
+            up = null;
+          }
           if (up && up.version) {
             this.pendingUpdate = up;
             const btn = this.el("melo-install-btn");

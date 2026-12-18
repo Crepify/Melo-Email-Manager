@@ -119,12 +119,32 @@ pub fn wait_for_code(listener: std::net::TcpListener, want_state: &str) -> CoreR
     }
 }
 
+fn pct_decode(s: &str) -> String {
+    let b = s.replace('+', " ");
+    let bytes = b.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(v) = u8::from_str_radix(&b[i + 1..i + 3], 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn query_param(path: &str, key: &str) -> Option<String> {
     let q = path.split_once('?')?.1;
     for pair in q.split('&') {
-        let (k, v) = pair.split_once('=')?;
-        if k == key {
-            return Some(v.replace("%40", "@").replace("%2B", "+").replace("%2F", "/").replace("%3A", ":"));
+        if let Some((k, v)) = pair.split_once('=') {
+            if k == key {
+                return Some(pct_decode(v));
+            }
         }
     }
     None
