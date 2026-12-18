@@ -3,36 +3,23 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Melo: one calm inbox for all your mail</title>
-  <meta name="description" content="Melo prototype: multi-account unified inbox, category-tinted mail, smart composer with local AI, and a calm morning brief." />
+  <title>Melo — quiet mail</title>
+  <meta name="description" content="Melo: a calm, decluttered email client for every inbox." />
   <link rel="stylesheet" href="styles.css" />
-  <link rel="stylesheet" href="styles-round.css" />
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='10' fill='%234FA3F7'/%3E%3Cpath d='M7 11h18v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M7 11l9 7 9-7' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230071E3'/%3E%3Cpath d='M7 11h18v11a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2z' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M7 11l9 7 9-7' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E" />
   <script src="boot.js"></script>
 </head>
 <body>
-  <!-- true squircle: superellipse (n=4.5) sampled into a scalable clip path -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-    <defs>
-      <clipPath id="squircle" clipPathUnits="objectBoundingBox">
-        <path id="sqpath" d="M0,0.5 L1,0.5 Z" />
-      </clipPath>
-    </defs>
-  </svg>
-  <script src="squircle.js"></script>
-
-  <div class="app" aria-live="polite">
-    <aside class="sidebar" id="sidebar" aria-label="Sidebar"></aside>
-    <main class="main">
-      <header class="topbar" id="topbar"></header>
-      <div class="view" id="view"></div>
-    </main>
+  <div class="shell" id="app-shell" aria-live="polite">
+    <aside class="rail" id="sidebar" aria-label="Mailboxes and accounts"></aside>
+    <section class="list-pane" id="list-pane" aria-label="Messages"></section>
+    <main class="read-pane" id="read-pane" aria-label="Message content"></main>
   </div>
   <div id="modal-root"></div>
   <div id="onb-root"></div>
   <div id="toasts" aria-live="assertive"></div>
   <script src="data.js"></script>
-<script src="backend.js"></script>
+  <script src="backend.js"></script>
   <script type="module" src="app.js"></script>
 </body>
 </html>

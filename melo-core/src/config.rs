@@ -98,14 +98,60 @@ impl Credentials {
 
     pub fn save(&self, dir: &Path) -> CoreResult<()> {
         let p = dir.join("credentials.json");
-        let f = std::fs::File::create(&p)?;
+        let tmp = dir.join("credentials.json.tmp");
+        let bytes = serde_json::to_string_pretty(self).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)?;
+            f.write_all(bytes.as_bytes())?;
+            f.sync_all()?;
+        }
+        #[cfg(not(unix))]
+        {
+            let mut f = std::fs::File::create(&tmp)?;
+            f.write_all(bytes.as_bytes())?;
+        }
+        std::fs::rename(&tmp, &p)?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn credentials_roundtrip_and_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut creds = Credentials::default();
+        creds.cloud_api_key = "sk-test".into();
+        creds.tokens.insert(
+            "a@example.com".into(),
+            AccountCreds {
+                provider: "google".into(),
+                access_token: "tok".into(),
+                ..Default::default()
+            },
+        );
+        creds.save(dir.path()).unwrap();
+        let loaded = Credentials::load(dir.path()).unwrap();
+        assert_eq!(loaded.cloud_api_key, "sk-test");
+        assert_eq!(loaded.tokens["a@example.com"].access_token, "tok");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            f.set_permissions(std::fs::Permissions::from_mode(0o600))?;
+            let mode = std::fs::metadata(dir.path().join("credentials.json"))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o777;
+            assert_eq!(mode, 0o600);
         }
-        let mut f = f;
-        f.write_all(serde_json::to_string_pretty(self).unwrap().as_bytes())?;
-        Ok(())
     }
 }

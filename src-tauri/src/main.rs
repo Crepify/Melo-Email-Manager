@@ -27,6 +27,13 @@ struct AppCore {
     pending: Mutex<Option<Pending>>,
 }
 
+struct ResolvedAuth {
+    email: String,
+    provider: String,
+    creds: config::AccountCreds,
+    token: String,
+}
+
 fn now_secs() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -34,13 +41,67 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-#[tauri::command]
+/// Resolve account credentials + fresh OAuth token WITHOUT holding `state.inner` across network I/O.
+fn resolve_account_auth(state: &State<'_, AppCore>, account_id: i64) -> CmdResult<ResolvedAuth> {
+    let (email, provider, mut creds, client_id, client_secret) = {
+        let core = state.inner.lock().unwrap();
+        let (email, provider) = {
+            let conn = core.db.lock().unwrap();
+            let accounts = map(db::list_accounts(&conn))?;
+            let a = accounts
+                .iter()
+                .find(|a| a["id"].as_i64() == Some(account_id))
+                .ok_or("account not found")?;
+            (
+                a["email"].as_str().unwrap_or("").to_string(),
+                a["provider"].as_str().unwrap_or("").to_string(),
+            )
+        };
+        let (cid, csec) = match provider.as_str() {
+            "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
+            _ => (core.config.microsoft_client_id.clone(), String::new()),
+        };
+        let creds = core
+            .creds
+            .tokens
+            .get(&email)
+            .cloned()
+            .ok_or("no stored credentials for this account")?;
+        (email, provider, creds, cid, csec)
+    };
+
+    let prev_access = creds.access_token.clone();
+    let token = if creds.password.is_empty() {
+        let t = map(mail::ensure_fresh_token(&mut creds, &provider, &client_id, &client_secret))?;
+        if creds.access_token != prev_access && !creds.access_token.is_empty() {
+            let mut core = state.inner.lock().unwrap();
+            let entry = core.creds.tokens.entry(email.clone()).or_default();
+            entry.access_token = creds.access_token.clone();
+            entry.expires_at = creds.expires_at;
+            map(core.save_creds())?;
+        }
+        t
+    } else {
+        String::new()
+    };
+
+    Ok(ResolvedAuth { email, provider, creds, token })
+}
+
+fn resolve_remote_folder(state: &State<'_, AppCore>, account_id: i64, canonical: &str) -> CmdResult<String> {
+    let core = state.inner.lock().unwrap();
+    let conn = core.db.lock().unwrap();
+    let remote = map(db::folder_remote_name(&conn, account_id, canonical))?;
+    Ok(if remote.is_empty() { canonical.to_string() } else { remote })
+}
+
+#[tauri::command(rename_all = "snake_case")]
 fn core_status(state: State<'_, AppCore>) -> CmdResult<serde_json::Value> {
     let core = state.inner.lock().unwrap();
     map(core.status())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn save_signin_config(
     state: State<'_, AppCore>,
     google_client_id: String,
@@ -48,20 +109,28 @@ fn save_signin_config(
     microsoft_client_id: String,
 ) -> CmdResult<serde_json::Value> {
     let mut core = state.inner.lock().unwrap();
-    core.config.google_client_id = google_client_id.trim().to_string();
-    core.config.google_client_secret = google_client_secret.trim().to_string();
-    core.config.microsoft_client_id = microsoft_client_id.trim().to_string();
+    if google_client_id.trim() != "__KEEP__" {
+        core.config.google_client_id = google_client_id.trim().to_string();
+    }
+    if google_client_secret.trim() != "__KEEP__" {
+        core.config.google_client_secret = google_client_secret.trim().to_string();
+    }
+    if microsoft_client_id.trim() != "__KEEP__" {
+        core.config.microsoft_client_id = microsoft_client_id.trim().to_string();
+    }
     map(core.save_config())?;
     map(core.status())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn oauth_begin(state: State<'_, AppCore>, provider: String, login_hint: String) -> CmdResult<serde_json::Value> {
-    let core = state.inner.lock().unwrap();
-    let (client_id, client_secret) = match provider.as_str() {
-        "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
-        "microsoft" => (core.config.microsoft_client_id.clone(), String::new()),
-        other => return Err(format!("unknown provider {other}")),
+    let (client_id, client_secret) = {
+        let core = state.inner.lock().unwrap();
+        match provider.as_str() {
+            "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
+            "microsoft" => (core.config.microsoft_client_id.clone(), String::new()),
+            other => return Err(format!("unknown provider {other}")),
+        }
     };
     if client_id.is_empty() {
         return Err(format!(
@@ -69,7 +138,6 @@ fn oauth_begin(state: State<'_, AppCore>, provider: String, login_hint: String) 
             provider
         ));
     }
-    drop(core);
     let pkce = oauth::new_pkce();
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
@@ -79,7 +147,7 @@ fn oauth_begin(state: State<'_, AppCore>, provider: String, login_hint: String) 
     Ok(serde_json::json!({ "url": url, "port": port }))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn oauth_wait(state: State<'_, AppCore>, provider: String) -> CmdResult<serde_json::Value> {
     let pending = {
         let mut p = state.pending.lock().unwrap();
@@ -123,7 +191,7 @@ fn oauth_wait(state: State<'_, AppCore>, provider: String) -> CmdResult<serde_js
     })
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn add_password_account(
     state: State<'_, AppCore>,
     email: String,
@@ -133,17 +201,21 @@ fn add_password_account(
     smtp_host: String,
     smtp_port: u16,
 ) -> CmdResult<serde_json::Value> {
+    let email = email.trim().to_string();
+    if email.is_empty() || password.is_empty() || imap_host.trim().is_empty() || smtp_host.trim().is_empty() {
+        return Err("email, app password, IMAP host, and SMTP host are required".into());
+    }
     let mut core = state.inner.lock().unwrap();
     let account_id = {
         let conn = core.db.lock().unwrap();
         map(db::upsert_account(&conn, "imap", &email, ""))?
     };
-    let entry = core.creds.tokens.entry(email.clone()).or_default();
+    let entry = core.creds.tokens.entry(email).or_default();
     entry.provider = "imap".into();
     entry.password = password;
-    entry.imap_host = imap_host;
+    entry.imap_host = imap_host.trim().to_string();
     entry.imap_port = imap_port;
-    entry.smtp_host = smtp_host;
+    entry.smtp_host = smtp_host.trim().to_string();
     entry.smtp_port = smtp_port;
     map(core.save_creds())?;
     map(core.status()).map(|mut v| {
@@ -152,7 +224,7 @@ fn add_password_account(
     })
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn remove_account(state: State<'_, AppCore>, id: i64) -> CmdResult<serde_json::Value> {
     let mut core = state.inner.lock().unwrap();
     let email = {
@@ -173,97 +245,77 @@ fn remove_account(state: State<'_, AppCore>, id: i64) -> CmdResult<serde_json::V
     map(core.status())
 }
 
-/// Sync one account's folders (INBOX + standard names that exist). Cap 200/run.
-#[tauri::command]
+/// Sync one account's folders (INBOX + mapped standard folders). Cap 200/run.
+#[tauri::command(rename_all = "snake_case")]
 fn sync_account(state: State<'_, AppCore>, account_id: i64) -> CmdResult<serde_json::Value> {
-    let mut core = state.inner.lock().unwrap();
-    let (email, provider) = {
-        let conn = core.db.lock().unwrap();
-        let accounts = map(db::list_accounts(&conn))?;
-        let a = accounts
-            .iter()
-            .find(|a| a["id"].as_i64() == Some(account_id))
-            .ok_or("account not found")?;
-        (
-            a["email"].as_str().unwrap_or("").to_string(),
-            a["provider"].as_str().unwrap_or("").to_string(),
-        )
-    };
-    let (client_id, client_secret) = match provider.as_str() {
-        "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
-        _ => (core.config.microsoft_client_id.clone(), String::new()),
-    };
-    let creds = core
-        .creds
-        .tokens
-        .get(&email)
-        .cloned()
-        .ok_or("no stored credentials for this account")?;
-    let mut creds = creds;
-    let token = if creds.password.is_empty() {
-        let t = map(mail::ensure_fresh_token(&mut creds, &provider, &client_id, &client_secret))?;
-        if creds.access_token.is_empty() == false {
-            let entry = core.creds.tokens.entry(email.clone()).or_default();
-            entry.access_token = creds.access_token.clone();
-            entry.expires_at = creds.expires_at;
-            map(core.save_creds())?;
-        }
-        t
-    } else {
-        String::new()
-    };
-    let mut session = map(mail::imap_connect(&email, &creds, &token))?;
-    let available = map(mail::list_folders(&mut session)).unwrap_or_default();
+    let auth = resolve_account_auth(&state, account_id)?;
+    let mut session = map(mail::imap_connect(&auth.email, &auth.creds, &auth.token))?;
+    let infos = map(mail::list_folder_infos(&mut session)).unwrap_or_default();
+    let resolved = mail::resolve_folders(&infos);
     let wanted = ["INBOX", "Sent", "Drafts", "Archive", "Junk", "Trash"];
     let mut synced = Vec::new();
+
     for folder in wanted {
-        let exists = available.iter().any(|f| f.eq_ignore_ascii_case(folder));
-        if !exists && folder != "INBOX" {
+        let Some(remote_folder) = resolved.get(folder) else {
             continue;
-        }
+        };
         let uid_next = {
+            let core = state.inner.lock().unwrap();
             let conn = core.db.lock().unwrap();
             map(db::folder_uid_next(&conn, account_id, folder))?
         };
-        let fetched = map(mail::sync_folder(&mut session, folder, uid_next, 200))?;
+        let fetched = match mail::sync_folder(&mut session, remote_folder, uid_next, 200) {
+            Ok(list) => list,
+            Err(_) if folder != "INBOX" => continue,
+            Err(e) => return Err(e.to_string()),
+        };
         let mut max_uid = uid_next;
         {
+            let core = state.inner.lock().unwrap();
             let conn = core.db.lock().unwrap();
             for m in &fetched {
                 max_uid = max_uid.max(m.uid + 1);
                 map(db::upsert_message(
                     &conn,
-                    account_id,
-                    folder,
-                    m.uid,
-                    &m.message_id,
-                    &m.in_reply_to,
-                    &m.refs,
-                    &m.from_addr,
-                    &m.from_name,
-                    &m.to_addrs,
-                    &m.cc_addrs,
-                    &m.subject,
-                    &m.date,
-                    &m.flags,
-                    m.has_attachments,
-                    &m.preview,
-                    &m.body_text,
-                    &m.body_html,
-                    m.size,
+                    &db::NewMessage {
+                        account_id,
+                        folder,
+                        remote_folder,
+                        uid: m.uid,
+                        message_id: &m.message_id,
+                        in_reply_to: &m.in_reply_to,
+                        refs: &m.refs,
+                        from_addr: &m.from_addr,
+                        from_name: &m.from_name,
+                        to_addrs: &m.to_addrs,
+                        cc_addrs: &m.cc_addrs,
+                        subject: &m.subject,
+                        date: &m.date,
+                        date_ts: m.date_ts,
+                        flags: &m.flags,
+                        has_attachments: m.has_attachments,
+                        attachments_json: &m.attachments_json,
+                        preview: &m.preview,
+                        body_text: &m.body_text,
+                        body_html: &m.body_html,
+                        size: m.size,
+                    },
                 ))?;
             }
-            map(db::upsert_folder(&conn, account_id, folder, max_uid))?;
+            map(db::upsert_folder(&conn, account_id, folder, remote_folder, max_uid))?;
         }
-        synced.push(serde_json::json!({ "folder": folder, "new": fetched.len() }));
+        synced.push(serde_json::json!({ "folder": folder, "remote": remote_folder, "new": fetched.len() }));
     }
+
+    let _ = session.logout();
+    let core = state.inner.lock().unwrap();
     map(core.status()).map(|mut v| {
         v["synced"] = serde_json::json!(synced);
         v
     })
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn list_messages(
     state: State<'_, AppCore>,
     account_id: i64,
@@ -277,14 +329,14 @@ fn list_messages(
     map(db::list_messages(&conn, account_id, &folder, limit, offset, &q))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn get_message(state: State<'_, AppCore>, id: i64) -> CmdResult<Option<serde_json::Value>> {
     let core = state.inner.lock().unwrap();
     let conn = core.db.lock().unwrap();
     map(db::get_message(&conn, id))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn mark_seen(
     state: State<'_, AppCore>,
     account_id: i64,
@@ -292,44 +344,97 @@ fn mark_seen(
     uid: i64,
     seen: bool,
 ) -> CmdResult<()> {
-    let mut core = state.inner.lock().unwrap();
-    let (email, provider) = {
+    {
+        let core = state.inner.lock().unwrap();
         let conn = core.db.lock().unwrap();
-        let accounts = map(db::list_accounts(&conn))?;
-        let a = accounts
-            .iter()
-            .find(|a| a["id"].as_i64() == Some(account_id))
-            .ok_or("account not found")?;
-        (
-            a["email"].as_str().unwrap_or("").to_string(),
-            a["provider"].as_str().unwrap_or("").to_string(),
-        )
-    };
-    let mut creds = core
-        .creds
-        .tokens
-        .get(&email)
-        .cloned()
-        .ok_or("no stored credentials")?;
-    let token = if creds.password.is_empty() {
-        let (cid, csec) = match provider.as_str() {
-            "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
-            _ => (core.config.microsoft_client_id.clone(), String::new()),
-        };
-        map(mail::ensure_fresh_token(&mut creds, &provider, &cid, &csec))?
-    } else {
-        String::new()
-    };
-    let mut session = map(mail::imap_connect(&email, &creds, &token))?;
-    map(mail::mark_seen(&mut session, &folder, uid, seen))?;
-    let flags = if seen { "seen" } else { "unseen" };
-    let conn = core.db.lock().unwrap();
-    map(db::set_flags(&conn, account_id, &folder, uid, flags))?;
+        map(db::set_flag_token(&conn, account_id, &folder, uid, "seen", seen))?;
+    }
+    if uid > 0 {
+        let remote_folder = resolve_remote_folder(&state, account_id, &folder)?;
+        let auth = resolve_account_auth(&state, account_id)?;
+        let mut session = map(mail::imap_connect(&auth.email, &auth.creds, &auth.token))?;
+        map(mail::mark_seen(&mut session, &remote_folder, uid, seen))?;
+        let _ = session.logout();
+    }
     Ok(())
 }
 
+#[tauri::command(rename_all = "snake_case")]
+fn mark_starred(
+    state: State<'_, AppCore>,
+    account_id: i64,
+    folder: String,
+    uid: i64,
+    starred: bool,
+) -> CmdResult<()> {
+    {
+        let core = state.inner.lock().unwrap();
+        let conn = core.db.lock().unwrap();
+        map(db::set_flag_token(&conn, account_id, &folder, uid, "flagged", starred))?;
+    }
+    if uid > 0 {
+        let remote_folder = resolve_remote_folder(&state, account_id, &folder)?;
+        let auth = resolve_account_auth(&state, account_id)?;
+        let mut session = map(mail::imap_connect(&auth.email, &auth.creds, &auth.token))?;
+        map(mail::mark_starred(&mut session, &remote_folder, uid, starred))?;
+        let _ = session.logout();
+    }
+    Ok(())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn move_message(
+    state: State<'_, AppCore>,
+    account_id: i64,
+    from_folder: String,
+    uid: i64,
+    to_folder: String,
+) -> CmdResult<()> {
+    let to_remote = resolve_remote_folder(&state, account_id, &to_folder)?;
+    if uid > 0 && to_folder != "Snoozed" {
+        let from_remote = resolve_remote_folder(&state, account_id, &from_folder)?;
+        let auth = resolve_account_auth(&state, account_id)?;
+        let mut session = map(mail::imap_connect(&auth.email, &auth.creds, &auth.token))?;
+        if let Err(e) = mail::move_message(&mut session, &from_remote, uid, &to_remote) {
+            let _ = session.logout();
+            return Err(e.to_string());
+        }
+        let _ = session.logout();
+    }
+    let core = state.inner.lock().unwrap();
+    let conn = core.db.lock().unwrap();
+    map(db::move_message(&conn, account_id, &from_folder, uid, &to_folder, &to_remote))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn save_draft(
+    state: State<'_, AppCore>,
+    account_id: i64,
+    to: String,
+    cc: String,
+    subject: String,
+    body_text: String,
+) -> CmdResult<i64> {
+    let auth = resolve_account_auth(&state, account_id)?;
+    let core = state.inner.lock().unwrap();
+    let conn = core.db.lock().unwrap();
+    map(db::insert_local_message(
+        &conn,
+        account_id,
+        "Drafts",
+        &auth.email,
+        "You",
+        &to,
+        &cc,
+        &subject,
+        "",
+        now_secs(),
+        &body_text,
+    ))
+}
+
 /// Explicit send only. "Nothing sent automatically, ever."
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn send_email(
     state: State<'_, AppCore>,
     account_id: i64,
@@ -339,38 +444,30 @@ fn send_email(
     body_text: String,
     body_html: String,
 ) -> CmdResult<()> {
-    let core = state.inner.lock().unwrap();
-    let (email, provider) = {
-        let conn = core.db.lock().unwrap();
-        let accounts = map(db::list_accounts(&conn))?;
-        let a = accounts
-            .iter()
-            .find(|a| a["id"].as_i64() == Some(account_id))
-            .ok_or("account not found")?;
-        (
-            a["email"].as_str().unwrap_or("").to_string(),
-            a["provider"].as_str().unwrap_or("").to_string(),
-        )
-    };
-    let mut creds = core
-        .creds
-        .tokens
-        .get(&email)
-        .cloned()
-        .ok_or("no stored credentials")?;
-    let token = if creds.password.is_empty() {
-        let (cid, csec) = match provider.as_str() {
-            "google" => (core.config.google_client_id.clone(), core.config.google_client_secret.clone()),
-            _ => (core.config.microsoft_client_id.clone(), String::new()),
-        };
-        map(mail::ensure_fresh_token(&mut creds, &provider, &cid, &csec))?
-    } else {
-        String::new()
-    };
-    map(mail::send_email(&email, &creds, &token, &to, &cc, &subject, &body_text, &body_html))
+    let auth = resolve_account_auth(&state, account_id)?;
+    let raw = map(mail::send_email(
+        &auth.email,
+        &auth.creds,
+        &auth.token,
+        &to,
+        &cc,
+        &subject,
+        &body_text,
+        &body_html,
+    ))?;
+
+    // Gmail SMTP saves Sent automatically; for Outlook/custom IMAP, append to Sent if resolved.
+    if auth.provider != "google" {
+        let sent_remote = resolve_remote_folder(&state, account_id, "Sent")?;
+        if let Ok(mut session) = mail::imap_connect(&auth.email, &auth.creds, &auth.token) {
+            let _ = mail::append_sent(&mut session, &sent_remote, &raw);
+            let _ = session.logout();
+        }
+    }
+    Ok(())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn save_ai_config(
     state: State<'_, AppCore>,
     ai_provider: String,
@@ -394,38 +491,60 @@ fn save_ai_config(
     map(core.status())
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn ai_status(state: State<'_, AppCore>) -> CmdResult<serde_json::Value> {
-    let core = state.inner.lock().unwrap();
+    let (provider, ollama_url, ollama_model, cloud_model, has_cloud_key) = {
+        let core = state.inner.lock().unwrap();
+        (
+            core.config.ai_provider.clone(),
+            core.config.ollama_url.clone(),
+            core.config.ollama_model.clone(),
+            core.config.cloud_model.clone(),
+            !core.creds.cloud_api_key.is_empty(),
+        )
+    };
+    let models = ai::ollama_models(&ollama_url);
+    let ollama_alive = !models.is_empty() || ai::ollama_alive(&ollama_url);
     Ok(serde_json::json!({
-        "provider": core.config.ai_provider,
-        "ollama_alive": ai::ollama_alive(&core.config.ollama_url),
-        "ollama_model": core.config.ollama_model,
-        "cloud_model": core.config.cloud_model,
-        "has_cloud_key": !core.creds.cloud_api_key.is_empty(),
+        "provider": provider,
+        "ollama_alive": ollama_alive,
+        "ollama_model": ollama_model,
+        "ollama_models": models,
+        "cloud_model": cloud_model,
+        "has_cloud_key": has_cloud_key,
     }))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 fn ai_complete(state: State<'_, AppCore>, system: String, prompt: String) -> CmdResult<String> {
-    let core = state.inner.lock().unwrap();
+    let (provider, ollama_url, ollama_model, cloud_base_url, cloud_model, api_key) = {
+        let core = state.inner.lock().unwrap();
+        (
+            core.config.ai_provider.clone(),
+            core.config.ollama_url.clone(),
+            core.config.ollama_model.clone(),
+            core.config.cloud_base_url.clone(),
+            core.config.cloud_model.clone(),
+            core.creds.cloud_api_key.clone(),
+        )
+    };
     let mut messages = Vec::new();
     if !system.is_empty() {
         messages.push(ai::AiMessage { role: "system".into(), content: system });
     }
     messages.push(ai::AiMessage { role: "user".into(), content: prompt });
     map(ai::complete(
-        &core.config.ai_provider,
-        &core.config.ollama_url,
-        &core.config.ollama_model,
-        &core.config.cloud_base_url,
-        &core.config.cloud_model,
-        &core.creds.cloud_api_key,
+        &provider,
+        &ollama_url,
+        &ollama_model,
+        &cloud_base_url,
+        &cloud_model,
+        &api_key,
         messages,
     ))
 }
 
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn update_check(app: tauri::AppHandle) -> CmdResult<Option<serde_json::Value>> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     match updater.check().await {
@@ -441,7 +560,7 @@ async fn update_check(app: tauri::AppHandle) -> CmdResult<Option<serde_json::Val
 }
 
 /// Download, verify signature, install, relaunch. User-button only.
-#[tauri::command]
+#[tauri::command(rename_all = "snake_case")]
 async fn update_install(app: tauri::AppHandle) -> CmdResult<()> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     match updater.check().await {
@@ -450,7 +569,7 @@ async fn update_install(app: tauri::AppHandle) -> CmdResult<()> {
                 .download_and_install(|_chunk, _total| {}, || {})
                 .await
                 .map_err(|e| e.to_string())?;
-            Ok(app.restart())
+            app.restart();
         }
         Ok(None) => Ok(()),
         Err(e) => Err(e.to_string()),
@@ -474,6 +593,9 @@ fn main() {
             list_messages,
             get_message,
             mark_seen,
+            mark_starred,
+            move_message,
+            save_draft,
             send_email,
             save_ai_config,
             ai_status,

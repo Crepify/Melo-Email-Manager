@@ -12,6 +12,7 @@
     archive: "Archive",
     junk: "Junk",
     deleted: "Trash",
+    snoozed: "Snoozed",
   };
 
   const CATEGORY_RULES = [
@@ -19,8 +20,18 @@
     ["money", /\b(invoice|payment|receipt|refund|billing|salary|payroll|transaction)\b/i],
     ["work", /\b(meeting|standup|review|sprint|deploy|report|proposal|interview|agenda)\b/i],
     ["school", /\b(assignment|exam|course|lecture|homework|semester|syllabus|professor)\b/i],
-    ["news", /\b(newsletter|digest|weekly update|unsubscribe|digest)\b/i],
+    ["news", /\b(newsletter|digest|weekly update|unsubscribe)\b/i],
   ];
+
+  function escHtml(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;",
+    }[c]));
+  }
 
   function guessCategory(r, folder) {
     if (folder === "junk") return "news";
@@ -40,8 +51,8 @@
     const parts = base.split(/[\s@._-]+/).filter(Boolean);
     return ((parts[0] || "?")[0] + (parts[1] ? parts[1][0] : "")).toUpperCase();
   }
-  function fmtWhen(dateStr) {
-    const d = new Date(dateStr);
+  function fmtWhen(dateStr, dateTs) {
+    const d = dateTs ? new Date(dateTs * 1000) : new Date(dateStr);
     if (isNaN(d)) return { time: "", day: "" };
     const now = new Date();
     const day = new Date(d.getFullYear(), d.getMonth(), d.getDate());
@@ -54,11 +65,22 @@
     return { time: d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }), day: label };
   }
   function stripHtml(html) {
-    return String(html || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
+    return String(html || "")
+      .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, " ")
+      .replace(/<[^>]*>/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
   }
   function toAppMsg(r, account, folder) {
     const body = r.bodyText && r.bodyText.trim() ? r.bodyText : stripHtml(r.bodyHtml);
-    const when = fmtWhen(r.date);
+    const dateTs = Number(r.dateTs || 0) || Math.floor(Date.parse(r.date || "") / 1000) || 0;
+    const when = fmtWhen(r.date, dateTs);
+    const flags = String(r.flags || "");
+    const seen = typeof r.seen === "boolean" ? r.seen : flags.split(",").includes("seen");
+    const starred = typeof r.starred === "boolean" ? r.starred : flags.split(",").includes("flagged");
+    const attachments = Array.isArray(r.attachments)
+      ? r.attachments.map((a) => (typeof a === "string" ? a : a.filename || "attachment"))
+      : [];
     return {
       id: "live-" + r.id,
       accountId: account.id,
@@ -69,13 +91,15 @@
       subject: r.subject || "(no subject)",
       preview: r.preview || body.slice(0, 140),
       body: body || r.preview || "(empty message)",
+      bodyHtml: r.bodyHtml || "",
       time: when.time,
       day: when.day,
       dateRaw: r.date || "",
-      unread: !String(r.flags || "").includes("seen"),
-      starred: false,
-      flagged: false,
-      attachments: [],
+      dateTs,
+      unread: !seen,
+      starred,
+      flagged: starred,
+      attachments,
       _live: { accountId: account.id, folder: FOLDER_MAP[folder], uid: r.uid, id: r.id },
     };
   }
@@ -89,8 +113,8 @@
       counts.push(0);
     }
     for (const m of msgs) {
-      const t = Date.parse(m.dateRaw || "");
-      if (isNaN(t)) continue;
+      const t = m.dateTs ? m.dateTs * 1000 : Date.parse(m.dateRaw || "");
+      if (!t || isNaN(t)) continue;
       const d = new Date(t);
       for (let i = 0; i < 7; i++) {
         const bucket = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (6 - i));
@@ -109,6 +133,8 @@
     live: false,
     state: null,
     error: "",
+    syncError: "",
+    syncing: false,
     busy: false,
     pendingUpdate: null,
     version: "",
@@ -137,21 +163,54 @@
         id: a.id,
         name: a.display_name || a.email.split("@")[0],
         email: a.email,
+        provider: a.provider || "imap",
         hue: hueFor(a.email),
         initials: initialsFor(a),
       }));
       D.accounts = mappedAccounts.length
         ? mappedAccounts
-        : [{ id: "none", name: "No account yet", email: "Connect one in Settings", hue: "#8a93a6", initials: "–" }];
+        : [{ id: "none", name: "No account yet", email: "Connect one in Settings", provider: "None", hue: "#8a93a6", initials: "–" }];
       await this.loadAll();
       this.live = true;
       this.rerender();
-      // background sync (refreshes cache, then re-renders once more)
+
+      if (!accounts.length) return;
+      this.syncing = true;
+      this.syncError = "";
+      this.rerender();
       try {
-        for (const a of accounts) await invoke("sync_account", { account_id: a.id });
+        for (const a of accounts) {
+          await invoke("sync_account", { account_id: a.id });
+        }
         await this.loadAll();
+      } catch (e) {
+        this.syncError = String(e);
+      } finally {
+        this.syncing = false;
         this.rerender();
-      } catch (e) { /* cache still shown; error surfaced in Settings */ }
+      }
+    },
+
+    async retrySync() {
+      if (!invoke || this.syncing) return;
+      const accounts = (this.state && this.state.accounts) || [];
+      if (!accounts.length) return;
+      this.syncing = true;
+      this.syncError = "";
+      this.rerender();
+      try {
+        for (const a of accounts) {
+          await invoke("sync_account", { account_id: a.id });
+        }
+        await this.loadAll();
+        if (typeof toast === "function") toast("Mail synced");
+      } catch (e) {
+        this.syncError = String(e);
+        if (typeof toast === "function") toast("Sync failed: " + String(e));
+      } finally {
+        this.syncing = false;
+        this.rerender();
+      }
     },
 
     async loadAll() {
@@ -173,37 +232,110 @@
           } catch (e) { /* folder may not exist on server yet */ }
         }
       }
-      all.sort((x, y) => (y._live.id || 0) - (x._live.id || 0));
+      all.sort((x, y) => (y.dateTs - x.dateTs) || ((y._live.id || 0) - (x._live.id || 0)));
       D.emails = all;
       D.weekStats = computeWeek(all);
       D.watchlist = [];
-      D.watchNotes = [];
-      D.freeSlots = [];
+      D.watchNotes = {};
+      D.freeSlots = ["Today, 5:00 PM", "Tomorrow, 9:00 AM", "Tomorrow, 2:30 PM", "Friday, 11:30 AM"];
       this._msgById = new Map(all.map((m) => [m.id, m]));
     },
 
     rerender() {
-      if (typeof renderChrome === "function") renderChrome();
-      if (typeof renderView === "function") renderView();
+      if (typeof window.render === "function") window.render();
+      else {
+        if (typeof renderChrome === "function") renderChrome();
+        if (typeof renderView === "function") renderView();
+      }
     },
 
-    async markSeen(e) {
+    async markSeen(e, seen = true) {
       if (!e || !e._live) return;
-      e.unread = false;
+      e.unread = !seen;
       try {
         await invoke("mark_seen", {
           account_id: e._live.accountId,
           folder: e._live.folder,
           uid: e._live.uid,
-          seen: true,
+          seen,
         });
-      } catch (err) { /* keep UI state; server flag retries on next sync */ }
+      } catch (err) { /* keep UI state; retries on sync */ }
       this.rerender();
+    },
+
+    async markStarred(e, starred) {
+      if (!e || !e._live) return;
+      e.starred = starred;
+      e.flagged = starred;
+      try {
+        await invoke("mark_starred", {
+          account_id: e._live.accountId,
+          folder: e._live.folder,
+          uid: e._live.uid,
+          starred,
+        });
+      } catch (err) {
+        if (typeof toast === "function") toast("Star sync failed: " + String(err));
+      }
+      this.rerender();
+    },
+
+    async moveMessage(e, appFolder) {
+      if (!e || !e._live) return;
+      const toFolder = FOLDER_MAP[appFolder];
+      if (!toFolder) return;
+      const prevFolder = e.folder;
+      const prevRemote = e._live.folder;
+      e.folder = appFolder;
+      e._live.folder = toFolder;
+      this.rerender();
+      try {
+        await invoke("move_message", {
+          account_id: e._live.accountId,
+          from_folder: prevRemote,
+          uid: e._live.uid,
+          to_folder: toFolder,
+        });
+      } catch (err) {
+        e.folder = prevFolder;
+        e._live.folder = prevRemote;
+        this.rerender();
+        if (typeof toast === "function") toast("Move failed: " + String(err));
+      }
+    },
+
+    async saveDraft(cs) {
+      if (!cs) return;
+      const accountId = Number(cs.from);
+      if (!accountId || isNaN(accountId)) return;
+      const body = cs.body.replace(/\{\{(\w+)\}\}/g, (m, w) => ((cs.fields && cs.fields[w]) || ""));
+      try {
+        await invoke("save_draft", {
+          account_id: accountId,
+          to: cs.to || "",
+          cc: cs.cc || "",
+          subject: cs.subject || "(no subject)",
+          body_text: body,
+        });
+        await this.loadAll();
+        this.rerender();
+      } catch (err) {
+        if (typeof toast === "function") toast("Draft save failed: " + String(err));
+      }
+    },
+
+    async completeAI(system, prompt) {
+      if (!invoke) return null;
+      return await invoke("ai_complete", { system: system || "", prompt });
     },
 
     /* fire-and-forget real send; sendMail() keeps its optimistic UI */
     async send(cs) {
       const accountId = Number(cs.from);
+      if (!accountId || isNaN(accountId)) {
+        if (typeof toast === "function") toast("Connect an email account in Settings first");
+        return;
+      }
       const body = cs.body.replace(/\{\{(\w+)\}\}/g, (m, w) => ((cs.fields && cs.fields[w]) || ""));
       try {
         await invoke("send_email", {
@@ -225,7 +357,7 @@
       }
     },
 
-    /* ---------- settings panel + updates (unchanged surface) ---------- */
+    /* ---------- settings panel + updates ---------- */
     el(id) {
       return document.getElementById(id);
     },
@@ -257,93 +389,111 @@
         ? accounts
             .map(
               (a) => `
-        <div class="melo-acc-row">
-          <div>
-            <div class="melo-acc-mail">${a.email}</div>
-            <div class="melo-acc-meta">${a.provider} · connected</div>
+        <div class="set-row">
+          <div class="set-lbl">
+            <b>${escHtml(a.email)}</b>
+            <span>${escHtml(a.provider)} · connected</span>
           </div>
-          <div class="melo-acc-actions">
-            <button class="pill" data-melo-act="sync" data-id="${a.id}">Sync now</button>
-            <button class="pill" data-melo-act="remove" data-id="${a.id}">Remove</button>
+          <div style="display:flex;gap:8px">
+            <button class="btn btn-quiet" data-melo-act="sync" data-id="${a.id}">Sync</button>
+            <button class="btn btn-ghost" data-melo-act="remove" data-id="${a.id}">Remove</button>
           </div>
         </div>`
             )
             .join("")
-        : `<div class="melo-acc-meta">No real accounts connected. Add one below — the inbox fills with your real mail.</div>`;
+        : `<div class="set-row"><div class="set-lbl"><b>No accounts connected</b><span>Connect Gmail, Outlook, or an IMAP account below.</span></div></div>`;
 
       return `
-      <div class="card" style="grid-column:1/-1">
-        <h2>Accounts & sign-in</h2>
-        <p style="color:var(--text-secondary);font-size:13px">
-          Connect Gmail or Outlook with OAuth (sign-in happens in your browser; tokens stay on this device).
-          Or use an app password over IMAP (Advanced).
-        </p>
-        <button class="btn btn-primary" data-melo-act="auth-open" style="margin:6px 0 2px">Add an account</button>
-        <div class="melo-acc-list">${rows}</div>
-        <div id="melo-status" class="melo-acc-meta"></div>
-
-        <h3 style="margin:18px 0 8px;font-size:13px">Sign-in setup (one-time)</h3>
-        <div class="melo-form">
-          <label>Google Client ID
-            <input class="input" id="melo-gid" placeholder="xxxx.apps.googleusercontent.com" value="${acc("google_ready") ? "••• saved" : ""}">
-          </label>
-          <label>Google Client secret
-            <input class="input" id="melo-gsec" type="password" placeholder="GOCSPX-…" value="${acc("google_ready") ? "••• saved" : ""}">
-          </label>
-          <label>Microsoft Client ID
-            <input class="input" id="melo-mid" placeholder="00000000-…-…" value="${acc("microsoft_ready") ? "••• saved" : ""}">
-          </label>
-          <button class="pill" data-melo-act="save-signin">Save sign-in setup</button>
-        </div>
-
-        <div class="melo-acc-actions" style="margin-top:12px">
-          <button class="btn btn-primary" data-melo-act="connect-google" ${acc("google_ready") ? "" : "disabled"}>Connect Google</button>
-          <button class="btn btn-primary" data-melo-act="connect-microsoft" ${acc("microsoft_ready") ? "" : "disabled"}>Connect Microsoft</button>
-        </div>
-
-        <h3 style="margin:18px 0 8px;font-size:13px">Advanced — IMAP app password</h3>
-        <div class="melo-form">
-          <label>Email <input class="input" id="melo-pw-email" placeholder="you@example.com"></label>
-          <label>App password <input class="input" id="melo-pw-pass" type="password" placeholder="16 characters"></label>
-          <label>IMAP host <input class="input" id="melo-pw-imap" placeholder="imap.example.com"></label>
-          <label>SMTP host <input class="input" id="melo-pw-smtp" placeholder="smtp.example.com"></label>
-          <button class="pill" data-melo-act="add-password">Add account</button>
-        </div>
-
-        <h3 style="margin:18px 0 8px;font-size:13px">AI</h3>
-        <div class="melo-form">
-          <label>Provider
-            <select class="select" id="melo-ai-provider">
-              <option value="ollama" ${acc("ai_provider") === "ollama" ? "selected" : ""}>Ollama (local, private)</option>
-              <option value="openai" ${acc("ai_provider") === "openai" ? "selected" : ""}>Cloud — OpenAI compatible</option>
-              <option value="anthropic" ${acc("ai_provider") === "anthropic" ? "selected" : ""}>Cloud — Anthropic</option>
-            </select>
-          </label>
-          <label>Ollama URL <input class="input" id="melo-ai-ollama" value="${acc("ollama_url", "http://127.0.0.1:11434")}"></label>
-          <label>Ollama model <input class="input" id="melo-ai-omodel" value="${acc("ollama_model", "llama3.2:3b")}"></label>
-          <label>Cloud base URL <input class="input" id="melo-ai-cbase" placeholder="https://api.openai.com/v1"></label>
-          <label>Cloud model <input class="input" id="melo-ai-cmodel" placeholder="gpt-4o-mini / claude-sonnet-4-5"></label>
-          <label>Cloud API key <input class="input" id="melo-ai-ckey" type="password" placeholder="sk-…"></label>
-          <button class="pill" data-melo-act="save-ai">Save AI settings</button>
-          <button class="pill" data-melo-act="test-ai">Test connection</button>
-        </div>
-        <p class="melo-acc-meta">Install Ollama: <code>curl -fsSL https://ollama.com/install.sh | sh</code> then <code>ollama pull llama3.2:3b</code></p>
-      </div>`;
-    },
-    updateSection() {
-      return `
-      <div class="card" style="grid-column:1/-1">
-        <h2>Updates</h2>
-        <div id="melo-status" class="melo-acc-meta"></div>
-        <div class="melo-form">
-          <div class="melo-acc-meta">Version ${this.version || "…"}</div>
-          <div class="melo-acc-actions">
-            <button class="pill" data-melo-act="check-update">Check for updates</button>
-            <button class="pill" id="melo-install-btn" data-melo-act="install-update" style="display:none">Download &amp; restart</button>
+      <section>
+        <div class="group-title">Accounts</div>
+        <div class="group">
+          ${rows}
+          <div class="set-row">
+            <div class="set-lbl">
+              <b>Connect via browser</b>
+              <span>OAuth keeps tokens locally on this device. Add your email so your provider opens its own sign-in page directly — work or school accounts route straight to your organization.</span>
+            </div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+              <input class="input" id="melo-hint-email" placeholder="you@example.com (optional)" aria-label="Your email for sign-in" style="width:210px">
+              <button class="btn btn-primary" data-melo-act="connect-google" ${acc("google_ready") ? "" : "disabled"}>Google</button>
+              <button class="btn btn-primary" data-melo-act="connect-microsoft" ${acc("microsoft_ready") ? "" : "disabled"}>Microsoft</button>
+            </div>
           </div>
-          <div class="melo-acc-meta">Melo checks quietly at launch and never installs without your click.</div>
+
+          <details class="disclosure" ${!acc("google_ready") && !acc("microsoft_ready") ? "open" : ""}>
+            <summary>OAuth client setup (one-time) <span style="color:var(--text-tertiary);font-size:12px">Google / Microsoft</span></summary>
+            <div class="disclosure-body">
+              <label class="field-lbl">Google Client ID
+                <input class="input" id="melo-gid" placeholder="xxxx.apps.googleusercontent.com" value="${acc("google_ready") ? "••• saved" : ""}">
+              </label>
+              <label class="field-lbl">Google Client secret
+                <input class="input" id="melo-gsec" type="password" placeholder="GOCSPX-…" value="${acc("google_ready") ? "••• saved" : ""}">
+              </label>
+              <label class="field-lbl">Microsoft Client ID
+                <input class="input" id="melo-mid" placeholder="00000000-…-…" value="${acc("microsoft_ready") ? "••• saved" : ""}">
+              </label>
+              <div>
+                <button class="btn btn-quiet" data-melo-act="save-signin">Save client IDs</button>
+              </div>
+            </div>
+          </details>
+
+          <details class="disclosure">
+            <summary>Custom IMAP &amp; SMTP <span style="color:var(--text-tertiary);font-size:12px">App password</span></summary>
+            <div class="disclosure-body">
+              <label class="field-lbl">Email <input class="input" id="melo-pw-email" placeholder="you@example.com"></label>
+              <label class="field-lbl">App password <input class="input" id="melo-pw-pass" type="password" placeholder="16 characters"></label>
+              <label class="field-lbl">IMAP host <input class="input" id="melo-pw-imap" placeholder="imap.example.com"></label>
+              <label class="field-lbl">SMTP host <input class="input" id="melo-pw-smtp" placeholder="smtp.example.com"></label>
+              <div>
+                <button class="btn btn-quiet" data-melo-act="add-password">Add IMAP account</button>
+              </div>
+            </div>
+          </details>
         </div>
-      </div>`;
+        <div id="melo-status" style="margin-top:8px;padding-left:4px;font-size:12.5px;color:var(--text-secondary)"></div>
+      </section>
+
+      <section>
+        <div class="group-title">AI provider</div>
+        <div class="group">
+          <div class="set-row">
+            <div class="set-lbl"><b>Backend</b><span>Local via Ollama, or your own cloud API key.</span></div>
+            <select class="select" id="melo-ai-provider" style="width:220px">
+              <option value="ollama" ${acc("ai_provider", "ollama") === "ollama" ? "selected" : ""}>Ollama (local)</option>
+              <option value="openai" ${acc("ai_provider") === "openai" ? "selected" : ""}>OpenAI compatible</option>
+              <option value="anthropic" ${acc("ai_provider") === "anthropic" ? "selected" : ""}>Anthropic</option>
+            </select>
+          </div>
+          <details class="disclosure">
+            <summary>Model &amp; credentials <span style="color:var(--text-tertiary);font-size:12px">${escHtml(acc("ai_provider", "ollama") === "ollama" ? acc("ollama_model", "llama3.2:3b") : (acc("cloud_model", "") || "Cloud"))}</span></summary>
+            <div class="disclosure-body">
+              <label class="field-lbl">Ollama URL <input class="input" id="melo-ai-ollama" value="${escHtml(acc("ollama_url", "http://127.0.0.1:11434"))}"></label>
+              <label class="field-lbl">Ollama model <input class="input" id="melo-ai-omodel" value="${escHtml(acc("ollama_model", "llama3.2:3b"))}"></label>
+              <label class="field-lbl">Cloud base URL <input class="input" id="melo-ai-cbase" placeholder="https://api.openai.com/v1" value="${escHtml(acc("cloud_base_url", ""))}"></label>
+              <label class="field-lbl">Cloud model <input class="input" id="melo-ai-cmodel" placeholder="gpt-4o-mini / claude-sonnet-4-5" value="${escHtml(acc("cloud_model", ""))}"></label>
+              <label class="field-lbl">Cloud API key <input class="input" id="melo-ai-ckey" type="password" placeholder="${acc("has_cloud_key") ? "••• saved (leave blank to keep)" : "sk-…"}"></label>
+              <div style="display:flex;gap:8px">
+                <button class="btn btn-quiet" data-melo-act="save-ai">Save AI settings</button>
+                <button class="btn btn-ghost" data-melo-act="test-ai">Test connection</button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </section>
+
+      <section>
+        <div class="group-title">Updates</div>
+        <div class="group">
+          <div class="set-row">
+            <div class="set-lbl"><b>Melo v${escHtml(this.version || "…")}</b><span>Checks quietly at launch; never installs without your click.</span></div>
+            <div style="display:flex;gap:8px">
+              <button class="btn btn-quiet" data-melo-act="check-update">Check</button>
+              <button class="btn btn-primary" id="melo-install-btn" data-melo-act="install-update" style="display:none">Install &amp; restart</button>
+            </div>
+          </div>
+        </div>
+      </section>`;
     },
 
     async silentUpdateCheck() {
@@ -380,47 +530,26 @@
       try {
         if (act === "save-signin") {
           this.status("Saving…");
+          const keepOr = (id) => {
+            const v = val(id);
+            return v.startsWith("•••") ? "__KEEP__" : v;
+          };
           this.state = await invoke("save_signin_config", {
-            google_client_id: val("melo-gid").startsWith("•••") ? (this.state.google_client_id || "") : val("melo-gid"),
-            google_client_secret: val("melo-gsec").startsWith("•••") ? (this.state.google_client_secret || "") : val("melo-gsec"),
-            microsoft_client_id: val("melo-mid").startsWith("•••") ? (this.state.microsoft_client_id || "") : val("melo-mid"),
+            google_client_id: keepOr("melo-gid"),
+            google_client_secret: keepOr("melo-gsec"),
+            microsoft_client_id: keepOr("melo-mid"),
           });
           this.status("Sign-in setup saved.");
           this.refresh();
         } else if (act === "connect-google" || act === "connect-microsoft") {
           const provider = act === "connect-google" ? "google" : "microsoft";
-          await this.oauthFlow(provider, "");
-        } else if (act === "auth-google") {
-          await this.oauthFlow("google", (this.el("auth-email") || {}).value || "");
-        } else if (act === "auth-microsoft") {
-          await this.oauthFlow("microsoft", (this.el("auth-email") || {}).value || "");
-        } else if (act === "auth-work") {
-          const extra = this.el("auth-work-extra");
-          if (extra) extra.style.display = extra.style.display === "none" ? "block" : "none";
-        } else if (act === "auth-work-sso") {
-          const hint = (this.el("auth-email") || {}).value || "";
-          if (!hint.includes("@")) { this.status("Enter your work or school email first.", true); }
-          else await this.oauthFlow("microsoft", hint);
-        } else if (act === "auth-work-imap") {
-          const extra = this.el("auth-imap-extra");
-          if (extra) extra.style.display = extra.style.display === "none" ? "block" : "none";
-        } else if (act === "auth-imap-add") {
-          this.state = await invoke("add_password_account", {
-            email: (this.el("auth-email") || {}).value || "",
-            password: (this.el("auth-imap-pass") || {}).value || "",
-            imap_host: (this.el("auth-imap-host") || {}).value || "",
-            imap_port: Number((this.el("auth-imap-port") || {}).value || 993),
-            smtp_host: (this.el("auth-smtp-host") || {}).value || "",
-            smtp_port: Number((this.el("auth-smtp-port") || {}).value || 587),
-          });
-          this.status("Account added.");
-          this.closeAuth();
+          this.status(`Waiting for ${provider} sign-in in your browser…`);
+          const begin = await invoke("oauth_begin", { provider, login_hint: val("melo-hint-email") });
+          await this.openUrl(begin.url);
+          this.state = await invoke("oauth_wait", { provider });
+          this.status(`Connected ${provider}. Syncing…`);
           await this.goLive();
           this.refresh();
-        } else if (act === "auth-close") {
-          this.closeAuth();
-        } else if (act === "auth-close-bg") {
-          if (el === e.target) this.closeAuth();
         } else if (act === "add-password") {
           this.state = await invoke("add_password_account", {
             email: val("melo-pw-email"),
@@ -459,10 +588,11 @@
         } else if (act === "test-ai") {
           this.status("Testing…");
           const st = await invoke("ai_status");
-          if (st.provider === "ollama") {
+          if (st.provider === "ollama" || !st.provider) {
+            const avail = (st.ollama_models || []).length ? ` (installed: ${st.ollama_models.slice(0, 4).join(", ")})` : "";
             this.status(
               st.ollama_alive
-                ? `Ollama is running — model ${st.ollama_model}.`
+                ? `Ollama is running — active model ${st.ollama_model}${avail}.`
                 : "Ollama is not reachable. Install it, then run: ollama pull " + st.ollama_model,
               !st.ollama_alive
             );
@@ -475,7 +605,7 @@
           try {
             up = await invoke("update_check");
           } catch (err) {
-            this.status("Could not reach the update server. If the repo is private, make it public (Settings on github.com) or use the app-download page.", true);
+            this.status("Could not reach the update server: " + String(err), true);
             up = null;
           }
           if (up && up.version) {
@@ -483,15 +613,15 @@
             const btn = this.el("melo-install-btn");
             if (btn) btn.style.display = "";
             this.status(`Update available: v${up.version} (you have v${up.current}).`);
-          } else {
-            if (up && up.current) this.version = up.current;
-            this.status("You are on the latest version.");
+          } else if (up === null) {
+            if (!this.el("melo-status").textContent.includes("Could not reach")) {
+              this.status("You are on the latest version.");
+            }
           }
         } else if (act === "install-update") {
           this.status("Downloading update… Melo restarts when it is ready.");
           await invoke("update_install");
         }
-        else if (false) { /* chain terminator guard */ }
       } catch (e) {
         this.status(String(e), true);
       }
@@ -505,88 +635,6 @@
     },
   };
 
-  /* ---- sign-in chooser (Spark/Outlook pattern: email-first + provider buttons) ---- */
-  const SVG_GOOGLE = '<svg width="19" height="19" viewBox="0 0 24 24"><path fill="#4285F4" d="M23 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.2a5.3 5.3 0 0 1-2.3 3.5v2.9h3.7c2.2-2 3.4-5 3.4-8.6z"/><path fill="#34A853" d="M12 24c3.1 0 5.7-1 7.6-2.8l-3.7-2.9c-1 .7-2.3 1.1-3.9 1.1-3 0-5.6-2-6.5-4.8H1.7v3A12 12 0 0 0 12 24z"/><path fill="#FBBC05" d="M5.5 14.6a7.2 7.2 0 0 1 0-4.6v-3H1.7a12 12 0 0 0 0 10.6l3.8-3z"/><path fill="#EA4335" d="M12 4.8c1.7 0 3.2.6 4.4 1.7l3.3-3.3A11.6 11.6 0 0 0 12 0 12 12 0 0 0 1.7 6l3.8 3c.9-2.8 3.5-4.2 6.5-4.2z"/></svg>';
-  const SVG_MS = '<svg width="19" height="19" viewBox="0 0 24 24"><rect x="2" y="2" width="9" height="9" fill="#f25022"/><rect x="13" y="2" width="9" height="9" fill="#7fba00"/><rect x="2" y="13" width="9" height="9" fill="#00a4ef"/><rect x="13" y="13" width="9" height="9" fill="#ffb900"/></svg>';
-  const SVG_X = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M6 18L18 6"/></svg>';
-  const SVG_CHEV = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 6l6 6-6 6"/></svg>';
-
-  MELO.closeAuth = function () {
-    const ov = document.getElementById("auth-overlay");
-    if (ov) ov.remove();
-    const st = this.el("melo-status");
-    if (st) st.textContent = "";
-  };
-
-  MELO.oauthFlow = async function (provider, hint) {
-    this.status(`Waiting for ${provider} sign-in in your browser…`);
-    try {
-      const begin = await invoke("oauth_begin", { provider, login_hint: (hint || "").trim() });
-      await this.openUrl(begin.url);
-      this.state = await invoke("oauth_wait", { provider });
-      this.status(`Connected ${provider}. Syncing…`);
-      this.closeAuth();
-      await this.goLive();
-      this.refresh();
-    } catch (err) {
-      this.status(String(err), true);
-    }
-  };
-
-  MELO.openAuth = function () {
-    if (document.getElementById("auth-overlay")) return;
-    const root = document.getElementById("modal-root");
-    if (!root) return;
-    root.insertAdjacentHTML("beforeend", `
-    <div class="overlay" id="auth-overlay" data-melo-act="auth-close-bg" style="z-index:95">
-      <div class="modal" style="width:min(450px,100%)" role="dialog" aria-label="Connect your mail">
-        <div class="modal-head"><h2>Connect your mail</h2>
-          <button class="icon-btn" data-melo-act="auth-close" aria-label="Close">${SVG_X}</button></div>
-        <div class="modal-body">
-          <div class="field">
-            <label for="auth-email">Your email (optional — routes you to the right sign-in)</label>
-            <input class="input" id="auth-email" type="email" placeholder="name@example.com" autocomplete="email">
-          </div>
-          <button class="big-choice" data-melo-act="auth-google">
-            <div class="ic" style="background:rgba(66,133,244,.14);color:#4285F4">${SVG_GOOGLE}</div>
-            <div style="flex:1"><b>Continue with Google</b><span>Gmail and Google Workspace (school) accounts</span></div>
-            ${SVG_CHEV}
-          </button>
-          <button class="big-choice" data-melo-act="auth-microsoft">
-            <div class="ic" style="background:rgba(0,164,239,.14);color:#00a4ef">${SVG_MS}</div>
-            <div style="flex:1"><b>Continue with Microsoft</b><span>Outlook, Hotmail, and Microsoft 365</span></div>
-            ${SVG_CHEV}
-          </button>
-          <button class="big-choice" data-melo-act="auth-work">
-            <div class="ic" style="background:rgba(127,110,246,.14);color:#7b6ef6">
-              <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
-            </div>
-            <div style="flex:1"><b>Add work or school account</b><span>Opens your organization's own sign-in portal (SSO)</span></div>
-            ${SVG_CHEV}
-          </button>
-          <div id="auth-work-extra" style="display:none;margin-top:10px">
-            <p class="melo-acc-meta">Enter your email above and continue — if your organization runs its own portal (ADFS, Okta, Google SSO…), Melo routes you there automatically. Schools on Google should use “Continue with Google” with the school address.</p>
-            <div class="melo-acc-actions" style="margin-top:8px">
-              <button class="btn btn-primary" data-melo-act="auth-work-sso">Continue to my organization’s sign-in</button>
-              <button class="pill" data-melo-act="auth-work-imap">Use IMAP settings instead</button>
-            </div>
-            <div id="auth-imap-extra" style="display:none;margin-top:10px">
-              <div class="melo-form">
-                <label>App password / mailbox password <input class="input" id="auth-imap-pass" type="password"></label>
-                <label>IMAP host <input class="input" id="auth-imap-host" placeholder="mail.university.edu"></label>
-                <label>IMAP port <input class="input" id="auth-imap-port" value="993"></label>
-                <label>SMTP host <input class="input" id="auth-smtp-host" placeholder="smtp.university.edu"></label>
-                <label>SMTP port <input class="input" id="auth-smtp-port" value="587"></label>
-                <button class="pill" data-melo-act="auth-imap-add">Add account</button>
-              </div>
-            </div>
-          </div>
-          <div id="melo-status" class="melo-acc-meta"></div>
-        </div>
-      </div>
-    </div>`);
-  };
-
   window.MELO = MELO;
 
   if (invoke) {
@@ -597,24 +645,12 @@
         MELO.handleAct(el);
       }
     });
-    // mark real mail read the moment a row opens (server flag synced in background)
-    document.addEventListener("click", (e) => {
-      const el = e.target && e.target.closest ? e.target.closest('[data-act^="open:"]') : null;
-      if (el && MELO.live && MELO._msgById) {
-        const msg = MELO._msgById.get(el.getAttribute("data-act").slice(5));
-        if (msg && msg.unread) MELO.markSeen(msg);
-      }
-    }, true);
     // Boot: real mail only. Zero accounts = honest empty states (no dummy data).
     (async () => {
       await MELO.probe();
       try {
         await MELO.goLive();
       } catch (e) { /* settings show the error */ }
-      if ((!MELO.state || !(MELO.state.accounts || []).length) && !localStorage.getItem("melo_auth_seen")) {
-        localStorage.setItem("melo_auth_seen", "1");
-        MELO.openAuth();
-      }
       MELO.silentUpdateCheck();
     })();
   }

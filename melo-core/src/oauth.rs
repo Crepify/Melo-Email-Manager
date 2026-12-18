@@ -226,10 +226,18 @@ pub fn refresh(provider_name: &str, client_id: &str, client_secret: &str, refres
 }
 
 fn post_form(url: &str, form: &str) -> CoreResult<Value> {
-    let resp = ureq::post(url)
+    let resp = match ureq::post(url)
+        .timeout(std::time::Duration::from_secs(20))
         .set("Content-Type", "application/x-www-form-urlencoded")
         .send_string(form)
-        .map_err(|e| CoreError::Http(format!("token endpoint: {e}")))?;
+    {
+        Ok(r) => r,
+        Err(ureq::Error::Status(code, r)) => {
+            let detail = r.into_string().unwrap_or_default();
+            return Err(CoreError::Auth(format!("token endpoint HTTP {code}: {}", detail.chars().take(240).collect::<String>())));
+        }
+        Err(e) => return Err(CoreError::Http(format!("token endpoint: {e}"))),
+    };
     let body = resp.into_string().map_err(|e| CoreError::Http(e.to_string()))?;
     serde_json::from_str(&body).map_err(|e| CoreError::Http(format!("token response: {e}")))
 }
@@ -256,4 +264,30 @@ fn fetch_email(provider_name: &str, access: &str) -> CoreResult<String> {
     let body = resp.into_string().map_err(|e| CoreError::Http(e.to_string()))?;
     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     Ok(v["email"].as_str().unwrap_or("").to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pkce_and_authorize_url() {
+        let p = new_pkce();
+        assert!(!p.verifier.is_empty());
+        assert!(!p.challenge.is_empty());
+        assert!(!p.state.is_empty());
+        let g = authorize_url("google", "cid-123", &p, 43210).unwrap();
+        assert!(g.contains("access_type=offline"));
+        assert!(g.contains("http%3A%2F%2F127.0.0.1%3A43210%2Fcallback"));
+        let m = authorize_url("microsoft", "mid-456", &p, 43211).unwrap();
+        assert!(!m.contains("access_type=offline"));
+    }
+
+    #[test]
+    fn query_param_decodes_percent_sequences() {
+        let path = "/callback?code=4%2F0AQlEd8%2Babc%3D%3D&state=st_1";
+        assert_eq!(query_param(path, "code").as_deref(), Some("4/0AQlEd8+abc=="));
+        assert_eq!(query_param(path, "state").as_deref(), Some("st_1"));
+        assert_eq!(query_param(path, "missing"), None);
+    }
 }
