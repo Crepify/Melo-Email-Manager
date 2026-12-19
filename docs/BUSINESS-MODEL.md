@@ -1,91 +1,168 @@
-# Melo — Business Model Plan (retainer)
+# Melo — Business Model v2 (retainer that survives the "local is free" hole)
 
-_Status: discussion draft, 2026-12-19. Nothing here is built or wired yet —
-user asked for the plan first, integration later, after a discussion._
+_Status: research-backed rewrite, 2026-12-19. v1 failed one test: it never
+answered why a user pays when the local model is free. This version does.
+No code until the user signs off._
 
-## Stance (non-negotiables that shape the model)
+## 0. The autopsy — why email apps die, and what that forbids
 
-- Zero capital up front — no paid ads, no bought lists, no inventory.
-- Privacy is the product: no telemetry, no data sale, no ads, ever. The
-  revenue model must never require watching users.
-- "Nothing sent automatically" applies to money too: no silent charges, no
-  auto-upgrades — a retainer is an explicit, visible agreement.
-- Distribution is GitHub Releases + the contributor site — no app-store 30%.
+| Dead app | Cause of death | Melo's structural immunity |
+|---|---|---|
+| Mailbox (2016) | Free, no revenue, needed servers for 60M msgs/day → absorbed then killed | **Core runs on the user's machine. Zero servers, zero marginal cost per user.** |
+| Newton (2018/2020/2024) | "$50/yr couldn't cover heavy servers that cost more than the app earned" | Same — nothing to run. Cancel a Melo retainer and the app **keeps working** (never a login screen). |
+| Sparrow (2013) | One-time fee + acquired → abandoned | Indie, no acquisition target economics; updates ship in-app. |
+| Superhuman-era subscriptions | Kanmail's 2026 case: renting a client that renders mail already on your device is a poor fit unless it funds **real servers or real R&D** | Retainer must fund exactly those two things — sync servers and human time — nothing else. |
+| Google-dependent clients | Platform tax: annual security assessments, quota/rule changes | **IMAP-first**: works on Gmail, Outlook, any provider; no Gmail-API dependency for mail. |
 
-## The model: a flat retainer (service contract), not ads, not per-seat SaaS
+**The rule this autopsy gives us:** we may only charge for (1) genuine
+server-side features the local app cannot replicate, and (2) human service.
+We may never charge for the core app or for privacy.
 
-People pay a recurring **retainer** to use Melo and keep it working. In
-exchange they get the app, every update, and real human support — the same
-shape as a maintenance contract a studio sells to a client, applied to a
-desktop product.
+## 1. The core answer: local model is NOT the escape hatch — it's the hook
 
-### Proposed tiers (numbers are placeholders for discussion)
+The v1 hole: "free local AI = users never pay." Resolved by never selling AI:
 
-| Tier | Who | Price (draft) | What's included |
-|---|---|---|---|
-| **Free** | Everyone, forever | ₹0 | Full local app, 1–2 accounts, Google sign-in, community support, all privacy features. Never gutted — the free tier IS the pitch. |
-| **Pro retainer** | Individual power users | ₹299/mo or ₹2,999/yr (~$4/mo) | Unlimited accounts, AI router + cloud BYOK, custom labels/priorities, templates, snooze/send-later, priority email support, one-click migration help. |
-| **Team retainer** | Small teams / colleges / studios | ₹1,999/mo per org (up to 10 seats), +₹199/seat after | Everything in Pro, shared presets (Koushik preset system), onboarding call, invoiced billing, named support contact, feature requests fast-tracked. |
-| **Student** | Verified students | ₹99/mo | Pro features — college-email verification only. |
+- **Local model (Ollama): free forever, unlimited.** It is the brand — the
+  thing forums ask for. Paywalling it would be the betrayal; Spark paywalls
+  AI, we won't.
+- **Cloud key (OpenAI/Anthropic): user's own key, billed by them.** Melo
+  earns ₹0 on it and says so openly ("we never see your key or your mail").
+- **Therefore the paywall is never AI.** AI is the hook that gets people in
+  (like Spark's free inbox); revenue comes from things local software
+  provably cannot do.
 
-Why a retainer instead of one-time: a desktop mail client is never "done"
-(Google/Microsoft change APIs, models change, bugs happen). A retainer
-honestly funds the upkeep, and buyers get support + updates as the deliverable.
+### Free vs Retainer (what actually differs)
 
-## Unlock mechanism (privacy-compatible licensing)
+| Capability | Free | Retainer (₹299/mo, ₹2,499/yr) |
+|---|---|---|
+| Full app: unified inbox, labels, snooze, send-later, undo, templates, block, search | ✅ | ✅ |
+| Local AI: drafts, tone, summaries, router — unlimited | ✅ | ✅ |
+| Cloud BYOK (own OpenAI/Anthropic key) | ✅ | ✅ |
+| Mail accounts | **2** (eM Client's exact line) | **Unlimited** |
+| **Melo Sync** — E2E-encrypted labels/priorities/templates/signatures/blocklist across devices (server we can't read) | — | ✅ |
+| **Team workspace** — shared labels/templates/presets, E2E (colleges, studios) | — | ✅ |
+| **Human support** — reply within 48h, done-for-you migration, setup call | community (GitHub) | ✅ priority |
+| Early-access builds + Founding badge (local, no telemetry) | — | ✅ |
+| Cancel | — | App keeps working on Free forever; no bricking, no data hostage |
 
-- App stays fully functional to run; Pro features unlock with a **license
-  key** entered in Settings (user-initiated — never a silent phone-home).
-- Validation = offline signature check against an embedded public key
-  (Ed25519): key file ships in the app, revocation list ships with updates.
-- No accounts infrastructure required at launch: keys are delivered by email
-  after payment (manual at first — zero capital).
-- Anti-abuse is best-effort by design: local-first apps get shared keys; the
-  plan accepts some leakage in exchange for never surveilling anyone. Forum
-  trust > DRM.
+Why these four: research pattern across the 2026 market — individuals pay
+for **AI** (we gave that away locally instead), teams pay for **shared
+state** (Missive $14–36/user, no free tier — proven), everyone pays for
+**server-side convenience they can't self-host** (SaneBox $3.49+ works
+inside any client), and India buys **service + personal touch** (WhatsApp-
+style support reported2–3× trial-to-paid conversion).
 
-## Collection rails (India-first, zero capital)
+### Incentive — why a user opens their UPI
 
-1. **Razorpay** — UPI auto-pay mandates for monthly retainer, cards for
-   annual. ~2% per transaction, no upfront cost, invoices built in.
-2. **Stripe** (later) — international cards when the Google-verified public
-   launch happens.
-3. **Manual for teams** — bank transfer + GST invoice for colleges/studios
-   (retainer = invoice, exactly how services firms bill).
-4. Paddle/Lemon Squeezy as merchant-of-record alternative if tax handling
-   becomes painful (they handle GST/VAT — worth revisiting at scale).
+1. **Third account is the wall** — power users hit2 accounts immediately
+   (free tier's honest limit; eM Client proved this line works).
+2. **Sync is the moat** — labels/rules/templates that follow you across
+   laptop + college PC, encrypted so even we can't read them. Local-only
+   users literally cannot get this locally.
+3. **A human answers** — 48h reply, migration done for you. India pays for
+   this; it's also the retainer's honest cost (our time).
+4. **Reciprocity** — the free tier is genuinely complete; the pitch is
+   "₹299 keeps Melo alive for everyone" (Thunderbird/VLC donation logic —
+   works at hundreds of users, not millions).
+5. **Status** — Founding member badge in Settings, name in credits (opt-in).
+6. **Risk reversal** — 30-day refund; cancel = app continues on Free.
+7. **Teams/colleges pay with the org's money** — ₹999/mo for 20 seats
+   (Indian SMEs demonstrably buy ₹999/20-user bundles), not the student's
+   pocket money.
 
-## Launch sequence (maps to the roadmap)
+## 2. Pricing (researched anchors, India-first, INR only)
 
-1. **Now (pre-verification):** free only, pilot ≤100 users, collect the
-   "would you pay for X" answers — pricing is validated in interviews, not
-   guessed.
-2. **On Google verification:** announce Pro — payment page + key delivery
-   (manual email first, 10 min/day of work).
-3. **On first 10 paying teams:** add Razorpay auto-pay + preset sharing.
-4. **Contributors (Koushik, Aswath):** revenue-share discussion — suggested
-   split for preset/site work: 70/15/15 (founder/contributor A/contributor B)
-   on retainer revenue they directly cause (their presets sell teams).
+- Individual tools in India actually sell at **₹199–299/mo** (Canva ₹199,
+  Todoist ₹264, Photoroom ₹299) — **₹299/mo Pro** sits in the proven band;
+  Indian buyers are3–5× more price-sensitive than US, so no $ pricing.
+- **Founding offer (launch): ₹199/mo for life-of-plan or ₹1,999/yr** for
+  the first 50 — pre-sell validation (micro-SaaS playbook: if nobody pays,
+  the price is wrong before the features are built).
+- **Founder lifetime: ₹999 one-time, first 100 people** — optional lever
+  that recovers capital on day one and answers subscription-fatigue
+  (eM Client/Kanmail sell perpetual for the same reason).
+- Annual = 2 months free (20% off — standard India expectation).
+- Team: **₹999/mo up to 20 seats**, +₹99/seat — the college-club product.
 
-## Risks & answers
+## 3. Capital: the ₹250 question — answered with real numbers
 
-- **"Why pay when Thunderbird is free?"** — calm UX + plug-and-play sign-in +
-  local AI + a human who answers. The retainer sells time and calm, not code.
-- **Piracy** — accepted; free tier already gives the app away legitimately.
-- **Google verification & commercial use** — disclose the paid tier in the
-  Data Access form; it's allowed, hiding it is not.
-- **Churn** — annual plans + migration help (export is a feature, anti-lock-in
-  is the brand: leaving is easy, so people stay).
-- **Nothing automatic** — cancel = key stops renewing, app keeps working until
-  the paid period ends, then drops to Free. No bricking, no data hostage.
+| Item | Cost |
+|---|---|
+| GitHub + CI + releases | ₹0 (free tiers cover our build minutes) |
+| Domain melo.earth | already owned |
+| Razorpay account setup / AMC / refunds | **₹0 / ₹0 / ₹0** (published rate card) |
+| Razorpay one-time KYC processing fee | **₹199 + 18% GST = ₹234.81** ← the only mandatory cash outlay |
+| Support inbox (forwarded to Gmail) | ₹0 |
+| Ads, stock, office, licenses | ₹0 — none exist in this model |
 
-## Open questions for the discussion
+**Yes — ₹250 is enough.** It covers the Razorpay KYC fee (₹234.81) with
+₹15 to spare. Nothing else requires money to launch. (After90 days Razorpay
+takes 2% + 18% GST per transaction; new merchants activated after2026-07-01
+get a **90-day 0% platform fee** up to ₹5L GMV — we qualify, so early sales
+land almost gross. UPI MDR is0% by law; NPCI's new0.4% on UPI >₹2,000 from
+2026-10-15 is capped at ₹300 and irrelevant at our ticket sizes.)
 
-1. Are the placeholder prices right for India? (₹299 vs ₹199 vs ₹499)
-2. Free-tier account limit: 2 or unlimited-with-Pro-features-gated?
-3. Who answers support in month 1 — founder only, or shared rota?
-4. Revenue split with Koushik/Aswath — fixed %, per-feature bounty, or salaried
-   later?
-5. GST registration now or at first invoice over ₹20L threshold?
-6. Do we sell the Team tier to colleges first (he knows that market) or wait
-   for the public launch?
+**Return on ₹250:** one founding member at **₹299 repays ₹250 (first user
+= capital recovered, ROI ≈ +26% even at2%+GST)**. Three payers in month one
+= ₹870–900 ≈ **3.5× the capital**. This is not a business that needs a
+bank; it needs one payment.
+
+## 4. First-month goal (proof, not salary)
+
+1. Razorpay account live — KYC ≤ **₹234.81** (inside the ₹250 cap).
+2. **support@melo.earth published** (forwarded inbox — yes, we give users a
+   support email; it's a trust converter and the tier's core promise).
+3. License-key delivery working end-to-end (paste key → offline signature
+   check → Pro unlocks; user-initiated, zero phone-home).
+4. **≥1 real paying founding member.** One stranger paying beats100
+   projected. Target band: **₹299–1,999** month-one revenue.
+5. Five price-validation interviews ("would you pay ₹299 for sync + support
+   after2 months of free use?") — price is a hypothesis until someone pays.
+6. Payment link + support address visible in-app and on the site.
+
+## 5. Microsoft (Outlook) — what's actually possible in2026
+
+Research verdict (multiple sources, Sept-2024 change onward):
+
+- **App passwords are DEAD for mail.** Microsoft killed Basic Auth for all
+  personal outlook.com/hotmail/live/msn addresses on **2024-09-16** — IMAP,
+  POP and SMTP reject both normal *and* app passwords. OAuth2 is the only
+  sign-in method Microsoft accepts now. (Our password path for Outlook.com
+  is therefore unusable — Gmail/college-IMAP app passwords still work,
+  Outlook.com's don't.)
+- **So the only real path to Microsoft login = an Entra app registration
+  (OAuth), exactly the Path C plan.** In order of effort:
+  1. **M365 Developer Program retry** — the "missing first/last name" error
+     is a known stale-cache bug: re-save the name at
+     account.microsoft.com/profile, join from incognito, wait a few hours–48h
+     (multiple confirmed self-resolutions). Success → free dev tenant →
+     register Melo there. **₹0, no card.**
+  2. **Azure for Students with your COLLEGE email** — the personal
+     outlook.com address is ineligible (institution email required), but your
+     college account is exactly what the offer wants. ₹0, $100 credit, tenant
+     included. (GitHub Student Pack's Azure benefit code = alternate route.)
+  3. **Anyone else with a working signup** (teammate) registers the app —3
+     minutes, free, no subscription needed for app registration itself.
+  4. Last resort: free Azure account with card ($0 charged) — declined for
+     now; keep as fallback.
+- **Until one lands:** Microsoft users get an honest in-app path —
+  *forward their outlook.com mail to a Gmail/IMAP account Melo already reads*
+  (Settings → Mail → Forwarding in Outlook; replies land in the forwarded
+  account — documented limitation), plus the guided registration walkthrough
+  for those who want native OAuth today.
+- **Support email:** yes — `support@melo.earth`, published in Settings →
+  About and on every update note. Cost ₹0 (forwarding). The paid tier's48h
+  promise is measured against this inbox.
+
+## 6. Open questions for the discussion
+
+1. ₹299 vs ₹199 Pro price — and do we run the Founding ₹199-for-life offer?
+2. Founder lifetime ₹999 — yes/no (recovers capital day one, adds support
+   load forever)?
+3. Free tier at exactly2 accounts — agree, or3?
+4. Team tier aimed at colleges first (your network) before public launch?
+5. Priority: build **Melo Sync** first (retainer's core) or support+keys
+   first (Phase0, ₹0, sells today)?
+6. Revenue split with Koushik/Aswath — %, bounty, or later?
+7. GST: register only after crossing ₹20L annual turnover — confirm no
+   earlier need (advisory, not legal advice).
