@@ -6,9 +6,16 @@ use base64::Engine;
 use serde::Serialize;
 use std::collections::HashMap;
 
+/// RAW XOAUTH2 blob (user=…␁auth=Bearer …␁␁). The imap crate's Authenticator
+/// contract base64-encodes process() output itself — pre-encoding here sent
+/// base64(base64(token)) to the server, which Gmail rejects with
+/// "Invalid SASL argument" (reads failed while SMTP send worked).
+pub fn xoauth2_raw(email: &str, access_token: &str) -> String {
+    format!("user={email}\x01auth=Bearer {access_token}\x01\x01")
+}
+
 pub fn xoauth2_string(email: &str, access_token: &str) -> String {
-    let raw = format!("user={email}\x01auth=Bearer {access_token}\x01\x01");
-    base64::engine::general_purpose::STANDARD.encode(raw.as_bytes())
+    base64::engine::general_purpose::STANDARD.encode(xoauth2_raw(email, access_token).as_bytes())
 }
 
 fn imap_host_for(provider: &str) -> (&'static str, u16) {
@@ -230,7 +237,7 @@ pub fn imap_connect(email: &str, creds: &AccountCreds, access_token: &str) -> Co
     let client = imap::connect((host, port), host, &tls)
         .map_err(|e| CoreError::Mail(format!("IMAP connect: {e}")))?;
     let mut session = if creds.password.is_empty() {
-        let x = xoauth2_string(email, access_token);
+        let x = xoauth2_raw(email, access_token); // imap crate base64-encodes process() output itself
         client
             .authenticate("XOAUTH2", &XoAuth2Auth { initial: x.into_bytes() })
             .map_err(|e| CoreError::Auth(format!("IMAP XOAUTH2: {}", e.0)))?
@@ -569,6 +576,15 @@ mod tests {
         assert_eq!(map["Trash"], "[Gmail]/Trash");
         assert_eq!(map["Archive"], "[Gmail]/All Mail");
         assert_eq!(map["Drafts"], "[Gmail]/Drafts");
+    }
+
+    #[test]
+    fn xoauth2_raw_is_unencoded() {
+        // imap's Authenticator::process must return the RAW string — the crate
+        // base64-encodes it before sending (double-encoding broke Gmail XOAUTH2).
+        let r = xoauth2_raw("a@b.com", "tok");
+        assert!(r.starts_with("user=a@b.com\x01auth=Bearer tok"));
+        assert!(!r.starts_with("dXNlcg")); // base64("user=") would mean pre-encoding crept back
     }
 
     #[test]

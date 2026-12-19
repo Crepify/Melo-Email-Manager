@@ -203,6 +203,14 @@ check("Test connection actually generates (MELLO-OK probe)", backendSrc.includes
 check("setup status peek/poll wired (backend + settingsView kick)", backendSrc.includes("aiSetupPeek") && backendSrc.includes("aiSetupPoll") && appSrc.includes("aiSetupPeek"));
 check("sync failures hint at Gmail IMAP setting", backendSrc.includes("Enable IMAP"));
 
+/* --- v0.6.1 IMAP XOAUTH2 fix (double base64 → "Invalid SASL argument") --- */
+const mailRs = fs.readFileSync(BASE + "melo-core/src/mail.rs", "utf8");
+check("IMAP XOAUTH2 passes the RAW blob (imap crate base64-encodes process() output itself)",
+  mailRs.includes("xoauth2_raw(email, access_token)") && !mailRs.includes("let x = xoauth2_string(email, access_token)"));
+check("xoauth2_raw builds the unencoded user/auth/terminator string",
+  mailRs.includes("fn xoauth2_raw(email: &str, access_token: &str) -> String")
+  && mailRs.includes('format!("user={email}\\x01auth=Bearer {access_token}\\x01\\x01")'));
+
 /* --- final --- */
 console.log("");
 if (errors.length) {
