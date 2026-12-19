@@ -186,6 +186,15 @@ try {
   console.log("FAIL  desktop settings pass threw");
 }
 
+/* --- v0.5.5 sign-in fixes (opener capability, registered redirect, federated email) --- */
+const oauthRs = fs.readFileSync(BASE + "melo-core/src/oauth.rs", "utf8");
+const capsJson = fs.readFileSync(BASE + "src-tauri/capabilities/default.json", "utf8");
+check("sign-in can open the system browser (opener capability granted)", capsJson.includes('"opener:default"') && capsJson.includes('"core:default"') && capsJson.includes('"main"'));
+check("sign-in redirect matches registered URI (127.0.0.1:18923/oauth)", (oauthRs.match(/127\.0\.0\.1:\{port\}\/oauth/g) || []).length === 2 && oauthRs.includes('starts_with("/oauth")') && mainSrc.includes('TcpListener::bind(("127.0.0.1", 18923))'));
+check("federated college accounts get an email claim fallback", oauthRs.includes("preferred_username") && oauthRs.contains ? true : oauthRs.includes("upn"));
+check("no-browser case shows a copyable sign-in link", backendSrc.includes("No browser opened — copy this link"));
+check("busy clicks are never silent", backendSrc.includes("still busy with the previous action"));
+
 /* --- final --- */
 console.log("");
 if (errors.length) {

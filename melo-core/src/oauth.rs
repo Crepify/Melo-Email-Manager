@@ -58,7 +58,7 @@ pub fn authorize_url(
     login_hint: &str,
 ) -> CoreResult<String> {
     let p = provider(provider_name)?;
-    let redirect = format!("http://127.0.0.1:{port}/callback");
+    let redirect = format!("http://127.0.0.1:{port}/oauth");
     let mut url = format!(
         "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&code_challenge={}&code_challenge_method=S256",
         p.authorize_url,
@@ -121,7 +121,7 @@ pub fn wait_for_code(listener: std::net::TcpListener, want_state: &str) -> CoreR
         let n = stream.read(&mut buf).unwrap_or(0);
         let req = String::from_utf8_lossy(&buf[..n]);
         let path = req.split_whitespace().nth(1).unwrap_or("");
-        if !path.starts_with("/callback") {
+        if !path.starts_with("/oauth") {
             respond(&mut stream, "Melo: nothing to see here.");
             continue;
         }
@@ -190,7 +190,7 @@ pub struct TokenSet {
 
 pub fn exchange_code(provider_name: &str, client_id: &str, client_secret: &str, code: &str, verifier: &str, port: u16) -> CoreResult<TokenSet> {
     let p = provider(provider_name)?;
-    let redirect = format!("http://127.0.0.1:{port}/callback");
+    let redirect = format!("http://127.0.0.1:{port}/oauth");
     let mut form = format!(
         "code={}&client_id={}&redirect_uri={}&grant_type=authorization_code&code_verifier={}",
         urlenc(code), urlenc(client_id), urlenc(&redirect), urlenc(verifier)
@@ -263,7 +263,20 @@ fn fetch_email(provider_name: &str, access: &str) -> CoreResult<String> {
         .map_err(|e| CoreError::Http(format!("userinfo: {e}")))?;
     let body = resp.into_string().map_err(|e| CoreError::Http(e.to_string()))?;
     let v: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
-    Ok(v["email"].as_str().unwrap_or("").to_string())
+    let email = v["email"].as_str().unwrap_or("").to_string();
+    if !email.is_empty() {
+        return Ok(email);
+    }
+    // Federated work/school accounts (college SSO) often omit the email claim;
+    // their login id rides in preferred_username / upn instead.
+    for key in ["preferred_username", "upn", "mail"] {
+        if let Some(s) = v[key].as_str() {
+            if !s.is_empty() && s.contains('@') {
+                return Ok(s.to_string());
+            }
+        }
+    }
+    Ok(String::new())
 }
 
 #[cfg(test)]

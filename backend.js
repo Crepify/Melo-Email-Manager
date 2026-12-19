@@ -382,10 +382,13 @@
       try {
         if (window.__TAURI__ && window.__TAURI__.opener && window.__TAURI__.opener.openUrl) {
           await window.__TAURI__.opener.openUrl(url);
-          return;
+          return true;
         }
       } catch (e) { /* fall through */ }
-      window.open(url, "_blank");
+      try {
+        if (window.open(url, "_blank")) return true;
+      } catch (e) { /* fall through */ }
+      return false;
     },
 
     settingsSection() {
@@ -535,7 +538,7 @@
     },
 
     async handleAct(el) {
-      if (this.busy) return;
+      if (this.busy) { this.status("One moment — Melo is still busy with the previous action…"); return; }
       const act = el.getAttribute("data-melo-act");
       const val = (id) => (this.el(id) ? this.el(id).value.trim() : "");
       this.busy = true;
@@ -554,7 +557,7 @@ if (act === "ms-setup-save") {
             });
             this.status("Waiting for Microsoft sign-in in your browser…");
             const begin = await invoke("oauth_begin", { provider: "microsoft", login_hint: val("melo-hint-email") });
-            await this.openUrl(begin.url);
+            if (!(await this.openUrl(begin.url))) this.status("No browser opened — copy this link into your browser to sign in: " + begin.url, true);
             this.state = await invoke("oauth_wait", { provider: "microsoft" });
             this.status("Connected Microsoft. Syncing…");
             await this.goLive();
@@ -573,7 +576,7 @@ if (!ready) {
           } else {
             this.status(`Waiting for ${label} sign-in in your browser…`);
             const begin = await invoke("oauth_begin", { provider, login_hint: val("melo-hint-email") });
-            await this.openUrl(begin.url);
+            if (!(await this.openUrl(begin.url))) this.status("No browser opened — copy this link into your browser to sign in: " + begin.url, true);
             this.state = await invoke("oauth_wait", { provider });
             this.status(`Connected ${label}. Syncing…`);
             await this.goLive();

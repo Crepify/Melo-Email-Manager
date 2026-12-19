@@ -189,7 +189,8 @@ fn oauth_begin(state: State<'_, AppCore>, provider: String, login_hint: String) 
         );
     }
     let pkce = oauth::new_pkce();
-    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 18923))
+        .map_err(|e| format!("cannot start sign-in (port 18923 busy — is another sign-in running?): {e}"))?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let url = map(oauth::authorize_url(&provider, &client_id, &pkce, port, &login_hint))?;
     let mut pending = state.pending.lock().unwrap();
