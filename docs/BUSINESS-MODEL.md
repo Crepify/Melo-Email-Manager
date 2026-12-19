@@ -166,3 +166,74 @@ Research verdict (multiple sources, Sept-2024 change onward):
 6. Revenue split with Koushik/Aswath — %, bounty, or later?
 7. GST: register only after crossing ₹20L annual turnover — confirm no
    earlier need (advisory, not legal advice).
+
+---
+
+## v3 — decisions locked + Christmas pass + legal research (2026-12-19, evening)
+
+### User decisions (binding)
+- Free cap = **2 accounts** (valid: college users hold exactly 1 personal + 1
+  normal → free is complete for them; paid targets = freelancers, power
+  workers, B2B whose work runs on email).
+- Monthly ₹299 / student ₹99 was proposed; build order = **MeloSync and
+  keys/support in parallel**; revenue split with Koushik = **equal, all
+  money** (put it in one page of writing; each handles own income tax — no
+  company needed).
+- Christmas week: **one-week lifetime pass**, price flexible around
+  ₹600–750.
+
+### Pricing recommendation (researched)
+- **Launch monthly = ₹199** (the ₹-twin of his $1.99 instinct; Canva ₹199 /
+  Todoist ₹264 / Photoroom ₹299 proven band; under-₹200 line converts).
+  **₹299 becomes list price once MeloSync ships** — first 100 founding
+  members lock ₹199 forever. Student ₹99. Annual ₹1,999 (≈2 months free).
+  International later at **$1.99** via Stripe — never dollar-price Indians
+  (INR-only is the India conversion rule).
+- **Christmas Lifetime: ₹749** (charm pricing; floor ₹600 — below that
+  signals junk + attracts deal-hunters). Window **Dec 24–31, first 50 seats,
+  visible counter, never repeated at that price.**
+  - Research norms: LTD = 3–5× annual, never below the annual plan, hard
+    seat cap (50–200), time-limited; LTD buyers are **not** subscription
+    buyers (limited cannibalization) but cheap LTDs attract the worst
+    support-to-revenue users → the ₹600 floor and 50-seat cap exist for
+    that reason.
+  - Includes: all Pro features **as they arrive** (MeloSync with 3-device
+    fair-use cap, unlimited accounts, rules, reminders, support, badge,
+    early access) except Team. Sync on free-tier infra covers ≤a few hundred
+    users at ₹0 — grandfathered forever if that ever changes (never delete).
+  - Honest line in the offer: "MeloSync ships Q1 — this pass covers it
+    forever." Lifetime pre-sells the build we're already starting.
+  - **Will people buy in one week?** Deadline+cap urgency is proven; the
+    binding constraint is traffic, not price. Required: pilot email blast,
+    site banner with countdown, Reddit/HN posts. Expect small n (single
+    digits without push;10+ with it) — this is proof + capital, the
+    retainer is the business.
+
+### Pro feature stack (answers "sync + 2-cap alone is not smart")
+1. MeloSync (E2E, 3 devices) · 2. Unlimited accounts (free = 2) ·
+3. **Smart Rules** — client-side filter engine (SaneBox sells sorting;
+   ours stays on-device) · 4. **Follow-up reminders** ("no reply by…") ·
+5. Priority support (48h) + done-for-you migration · 6. Founding badge +
+   early-access builds. Team workspace stays a separate tier.
+
+### Legal/tax research (India, "no extra licenses")
+- **GST:** services threshold = **₹20 lakh/yr aggregate turnover**
+  (s.22 CGST; PAN-wide, all-India; ₹10L in4 NE states). "Exceeds" ₹20L
+  triggers registration (30 days to apply). **Exports count toward the
+  turnover** (s.2(6)) — foreign sales are included, though zero-rated.
+  Below threshold: **no GST registration, no returns, no fees.** Why ₹20L:
+  statutory small-services exemption to keep compliance off micro
+  businesses (Feb-2026 Parliament answer: no change recommended).
+- **Licenses to sell Melo online as an individual: effectively none.**
+  PAN (have) · **Udyam = free, optional** · Shop & Establishment = not
+  applicable (no physical shop/staff) · **IEC = not needed for service
+  exports** unless claiming Foreign Trade Policy benefits (₹500, optional) ·
+  LUT = only if/when GST-registered · no company/LLP needed.
+- **Razorpay:** Individual/Unregistered route = **personal PAN + savings
+  account** (CKYC/Aadhaar auto-fetch; "I don't have GST" option official;
+  video KYC only if CKYC fails; possible ₹199+GST KYC processing fee —
+  budgeted in the ₹250 cap; GSTIN NOT required to onboard).
+- **Tax:** profit = normal income-tax slabs (below taxable income = ₹0
+  tax); optional CA consult at ITR-filing time (~₹500–1,000) is advice,
+  not a license. Foreign-currency receipts (later, Stripe) need bank
+  purpose-code paperwork — domestic Razorpay avoids all of it for now.
