@@ -569,6 +569,7 @@ function settingsView() {
       </div>
     </section>
   </div>`;
+  if (window.MELO && window.MELO.available) queueMicrotask(() => { try { window.MELO.aiSetupPeek(); } catch (e) {} });
 }
 
 /* ================================================================

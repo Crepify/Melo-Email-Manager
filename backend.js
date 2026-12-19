@@ -185,7 +185,9 @@
         }
         await this.loadAll();
       } catch (e) {
-        this.syncError = String(e);
+        this.syncError = String(e) + (/imap|xoauth|permission|authentication/i.test(String(e)) && accounts.some((a) => a.provider === "google")
+          ? " — Gmail: IMAP must be enabled (Gmail → Settings → See all settings → Forwarding and POP/IMAP → Enable IMAP), then press r to retry."
+          : "");
       } finally {
         this.syncing = false;
         this.rerender();
@@ -206,7 +208,9 @@
         await this.loadAll();
         if (typeof toast === "function") toast("Mail synced");
       } catch (e) {
-        this.syncError = String(e);
+        this.syncError = String(e) + (/imap|xoauth|permission|authentication/i.test(String(e)) && accounts.some((a) => a.provider === "google")
+          ? " — Gmail: IMAP must be enabled (Gmail → Settings → See all settings → Forwarding and POP/IMAP → Enable IMAP)."
+          : "");
         if (typeof toast === "function") toast("Sync failed: " + String(e));
       } finally {
         this.syncing = false;
@@ -480,6 +484,13 @@
               <option value="anthropic" ${acc("ai_provider") === "anthropic" ? "selected" : ""}>Anthropic</option>
             </select>
           </div>
+          <div class="set-row">
+            <div class="set-lbl"><b>One-click local setup</b><span id="melo-ai-setup-note">Checking for Ollama…</span></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              <button class="btn btn-quiet" data-melo-act="ai-install" id="melo-ai-install-btn">Install Ollama</button>
+              <button class="btn btn-quiet" data-melo-act="ai-pull" id="melo-ai-pull-btn">Pull model</button>
+            </div>
+          </div>
           <details class="disclosure">
             <summary>Model &amp; credentials <span id="melo-ai-hint" style="color:var(--text-tertiary);font-size:12px">${escHtml(acc("ai_provider", "ollama") === "ollama" ? acc("ollama_model", "llama3.2:3b") : (acc("cloud_model", "") || "Cloud"))}</span></summary>
             <div class="disclosure-body">
@@ -621,15 +632,60 @@ if (!ready) {
           this.status("Testing…");
           const st = await invoke("ai_status");
           if (st.provider === "ollama" || !st.provider) {
-            const avail = (st.ollama_models || []).length ? ` (installed: ${st.ollama_models.slice(0, 4).join(", ")})` : "";
-            this.status(
-              st.ollama_alive
-                ? `Ollama is running — active model ${st.ollama_model}${avail}.`
-                : "Ollama is not reachable. Install it, then run: ollama pull " + st.ollama_model,
-              !st.ollama_alive
-            );
+            if (!st.ollama_alive) {
+              this.status("Ollama isn't running — click Install Ollama above.", true);
+            } else if (!(st.ollama_models || []).includes(st.ollama_model)) {
+              this.status(`Model ${st.ollama_model} isn't pulled yet — click Pull model above.`, true);
+            } else {
+              this.status(`Asking ${st.ollama_model} to answer…`);
+              try {
+                const t0 = Date.now();
+                const resp = await fetch((val("melo-ai-ollama") || "http://127.0.0.1:11434") + "/api/generate", {
+                  method: "POST",
+                  headers: { "Content-Type": "application/json" },
+                  body: JSON.stringify({ model: st.ollama_model, prompt: "Reply with exactly: MELLO-OK", stream: false, options: { temperature: 0, num_predict: 8 } }),
+                });
+                const j = await resp.json();
+                const ms = Date.now() - t0;
+                const ok = String(j.response || "").includes("MELLO-OK");
+                this.status(ok
+                  ? `AI responding ✓ — ${st.ollama_model} replied in ${ms}ms.`
+                  : `Model replied unexpectedly: "${String(j.response || "").slice(0, 60)}"`, !ok);
+              } catch (err) {
+                this.status("AI test failed: " + String(err), true);
+              }
+            }
           } else {
             this.status(st.has_cloud_key ? `Cloud ready — model ${st.cloud_model}.` : "No cloud API key saved yet.", !st.has_cloud_key);
+          }
+        } else if (act === "ai-install") {
+          this.status("Starting the Ollama installer…");
+          try {
+            const r = await invoke("ai_setup_install");
+            this.status(r && r.method === "winget"
+              ? "Winget is installing Ollama — Melo will detect it here shortly."
+              : "A terminal window opened — enter your password there if asked. Melo detects Ollama as soon as it's ready.");
+            this.aiSetupPoll("install");
+          } catch (err) {
+            this.status(String(err), true);
+            if (String(err).includes("ollama.com")) await this.openUrl("https://ollama.com/download");
+          }
+        } else if (act === "ai-pull") {
+          this.state = await invoke("save_ai_config", {
+            ai_provider: val("melo-ai-provider"),
+            ollama_url: val("melo-ai-ollama"),
+            ollama_model: val("melo-ai-omodel"),
+            cloud_base_url: val("melo-ai-cbase"),
+            cloud_model: val("melo-ai-cmodel"),
+            cloud_api_key: val("melo-ai-ckey"),
+          });
+          const model = val("melo-ai-omodel") || "llama3.2:3b";
+          this.status(`Pulling ${model} — first download can take a few minutes…`);
+          try {
+            await invoke("ai_setup_pull", { model });
+            this.aiSetupPoll("pull");
+          } catch (err) {
+            this.status(String(err), true);
           }
         } else if (act === "check-update") {
           this.updateStatus("Checking for updates…");
@@ -665,6 +721,57 @@ if (!ready) {
       el.disabled = false;
     },
 
+    async aiSetupPeek() {
+      if (!this.available || this._aiPeeking) return;
+      this._aiPeeking = true;
+      try {
+        const st = await invoke("ai_setup_status");
+        const note = this.el("melo-ai-setup-note");
+        if (note) {
+          note.textContent = st.pull_running
+            ? `Pulling ${st.configured_model}…`
+            : st.ollama_alive
+              ? `Ollama running ✓ — models: ${(st.ollama_models || []).join(", ") || "none yet"}`
+              : st.ollama_bin
+                ? "Ollama installed, daemon not running yet."
+                : "Not installed yet — one click installs it.";
+        }
+        const pullBtn = this.el("melo-ai-pull-btn");
+        if (pullBtn) pullBtn.disabled = !!st.pull_running || (!st.ollama_bin && !st.ollama_alive);
+      } catch (e) { /* settings show the error */ }
+      this._aiPeeking = false;
+    },
+    async aiSetupPoll(mode) {
+      const rounds = mode === "pull" ? 600 : 90;
+      for (let i = 0; i < rounds; i++) {
+        await new Promise((r) => setTimeout(r, 2000));
+        let st = null;
+        try { st = await invoke("ai_setup_status"); } catch (e) { continue; }
+        const note = this.el("melo-ai-setup-note");
+        if (st.pull_running) {
+          const last = String(st.pull_tail || "").split("\n").filter(Boolean).slice(-1)[0] || "";
+          if (note) note.textContent = (`Pulling ${st.configured_model}… ${last}`).slice(0, 160);
+          continue;
+        }
+        if (mode === "pull" && st.pull_done) {
+          this.status(st.pull_ok
+            ? `Pulled ${st.configured_model} ✓ — hit Test connection to prove it works.`
+            : "Pull failed: " + String(st.pull_tail || "").slice(-300), !st.pull_ok);
+          await this.aiSetupPeek();
+          return;
+        }
+        if (mode === "install" && st.ollama_alive) {
+          this.status("Ollama installed ✓ — now click Pull model.");
+          await this.aiSetupPeek();
+          return;
+        }
+        if (mode === "install" && i === rounds - 1) {
+          this.status("Ollama not detected yet — finish the terminal installer, then click Install Ollama again to re-check.", true);
+          await this.aiSetupPeek();
+          return;
+        }
+      }
+    },
     refresh() {
       if (window.render) window.render();
       else this.rerender();

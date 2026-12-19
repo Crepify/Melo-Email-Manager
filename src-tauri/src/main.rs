@@ -566,6 +566,203 @@ fn ai_status(state: State<'_, AppCore>) -> CmdResult<serde_json::Value> {
     }))
 }
 
+// ---------- one-click local AI setup: install / pull / live status ----------
+struct PullState {
+    running: bool,
+    done: bool,
+    ok: bool,
+    tail: String,
+}
+
+static PULL: Mutex<PullState> = Mutex::new(PullState {
+    running: false,
+    done: false,
+    ok: false,
+    tail: String::new(),
+});
+
+fn ollama_bin_present() -> bool {
+    use std::process::{Command, Stdio};
+    let mut child = match Command::new("ollama")
+        .arg("--version")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return status.success(),
+            Ok(None) => {
+                if std::time::Instant::now() > deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return false;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            Err(_) => return false,
+        }
+    }
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn ai_setup_status(state: State<'_, AppCore>) -> CmdResult<serde_json::Value> {
+    let (url, model) = {
+        let core = state.inner.lock().unwrap();
+        (core.config.ollama_url.clone(), core.config.ollama_model.clone())
+    };
+    let alive = ai::ollama_alive(&url);
+    let models = ai::ollama_models(&url);
+    let bin = alive || ollama_bin_present();
+    let pull = PULL.lock().unwrap();
+    Ok(serde_json::json!({
+        "ollama_bin": bin,
+        "ollama_alive": alive,
+        "ollama_models": models,
+        "configured_model": model,
+        "pull_running": pull.running,
+        "pull_done": pull.done,
+        "pull_ok": pull.ok,
+        "pull_tail": pull.tail,
+        "platform": std::env::consts::OS,
+    }))
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn ai_setup_install() -> CmdResult<serde_json::Value> {
+    use std::process::{Command, Stdio};
+    if cfg!(windows) {
+        Command::new("winget")
+            .args([
+                "install",
+                "--id",
+                "Ollama.Ollama",
+                "-e",
+                "--accept-package-agreements",
+                "--accept-source-agreements",
+            ])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|_| {
+                "winget not found — open https://ollama.com/download and install Ollama manually, then click Pull model."
+                    .to_string()
+            })?;
+        return Ok(serde_json::json!({ "started": true, "method": "winget" }));
+    }
+    // Unix: run the official installer inside a terminal (sudo needs a TTY).
+    let script = std::env::temp_dir().join("melo-ollama-install.sh");
+    let body = "#!/bin/sh\necho \"Melo: installing Ollama (enter your password if asked)...\"\ncurl -fsSL https://ollama.com/install.sh | sh\necho\necho \"Done — close this window, then click Pull model in Melo.\"\nprintf \"Press Enter to close...\"\nread x\n";
+    std::fs::write(&script, body).map_err(|e| format!("could not write installer script: {e}"))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755));
+    }
+    let script_str = script.to_string_lossy().to_string();
+    let candidates: Vec<(&str, Vec<&str>)> = vec![
+        ("xdg-terminal-exec", vec![script_str.as_str()]),
+        ("konsole", vec!["-e", script_str.as_str()]),
+        ("gnome-terminal", vec!["--", script_str.as_str()]),
+        ("kgx", vec!["-e", script_str.as_str()]),
+        ("xfce4-terminal", vec!["-e", script_str.as_str()]),
+        ("mate-terminal", vec!["-e", script_str.as_str()]),
+        ("kitty", vec!["-e", script_str.as_str()]),
+        ("alacritty", vec!["-e", script_str.as_str()]),
+        ("foot", vec!["-e", script_str.as_str()]),
+        ("xterm", vec!["-e", script_str.as_str()]),
+    ];
+    for (term, args) in &candidates {
+        if Command::new(term)
+            .args(args)
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .is_ok()
+        {
+            return Ok(serde_json::json!({ "started": true, "method": term }));
+        }
+    }
+    Err(
+        "No terminal found — run this yourself, then click Pull model: curl -fsSL https://ollama.com/install.sh | sh"
+            .to_string(),
+    )
+}
+
+#[tauri::command(rename_all = "snake_case")]
+fn ai_setup_pull(model: String) -> CmdResult<serde_json::Value> {
+    use std::process::{Command, Stdio};
+    let m = model.trim();
+    if m.is_empty()
+        || m.len() > 80
+        || !m
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | ':' | '-'))
+    {
+        return Err("invalid model name".into());
+    }
+    {
+        let mut pull = PULL.lock().unwrap();
+        if pull.running {
+            return Err("a pull is already running".into());
+        }
+        pull.running = true;
+        pull.done = false;
+        pull.ok = false;
+        pull.tail = String::new();
+    }
+    let mut child = match Command::new("ollama")
+        .arg("pull")
+        .arg(m)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            let msg = format!("could not start ollama pull ({e}) — install Ollama first");
+            let mut pull = PULL.lock().unwrap();
+            pull.running = false;
+            pull.done = true;
+            pull.ok = false;
+            pull.tail = msg.clone();
+            return Err(msg);
+        }
+    };
+    let mut child_out = child.stdout.take();
+    let mut child_err = child.stderr.take();
+    std::thread::spawn(move || {
+        use std::io::Read;
+        let err_thread = std::thread::spawn(move || {
+            let mut s = String::new();
+            if let Some(mut e) = child_err.take() {
+                let _ = e.read_to_string(&mut s);
+            }
+            s
+        });
+        let mut out = String::new();
+        if let Some(mut o) = child_out.take() {
+            let _ = o.read_to_string(&mut out);
+        }
+        let ok = child.wait().map(|s| s.success()).unwrap_or(false);
+        let err = err_thread.join().unwrap_or_default();
+        let mut combined = format!("{out}\n{err}");
+        if combined.chars().count() > 600 {
+            combined = combined.chars().rev().take(600).collect::<String>().chars().rev().collect();
+        }
+        let mut pull = PULL.lock().unwrap();
+        pull.running = false;
+        pull.done = true;
+        pull.ok = ok;
+        pull.tail = combined;
+    });
+    Ok(serde_json::json!({ "started": true }))
+}
+
 #[tauri::command(rename_all = "snake_case")]
 fn ai_complete(state: State<'_, AppCore>, system: String, prompt: String) -> CmdResult<String> {
     let (provider, ollama_url, ollama_model, cloud_base_url, cloud_model, api_key) = {
@@ -651,6 +848,9 @@ fn main() {
             save_ai_config,
             ai_status,
             ai_complete,
+            ai_setup_status,
+            ai_setup_install,
+            ai_setup_pull,
             update_check,
             update_install,
         ])

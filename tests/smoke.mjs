@@ -195,6 +195,14 @@ check("federated college accounts get an email claim fallback", oauthRs.includes
 check("no-browser case shows a copyable sign-in link", backendSrc.includes("No browser opened — copy this link"));
 check("busy clicks are never silent", backendSrc.includes("still busy with the previous action"));
 
+/* --- v0.6.0 one-click local AI setup --- */
+check("AI setup commands registered", mainSrc.includes("ai_setup_status,") && mainSrc.includes("ai_setup_install,") && mainSrc.includes("ai_setup_pull,"));
+check("AI installer uses official script (unix terminal) + winget (windows)", mainSrc.includes("ollama.com/install.sh") && mainSrc.includes("winget") && mainSrc.includes("xdg-terminal-exec"));
+check("settings offers Install Ollama + Pull model buttons", backendSrc.includes('data-melo-act="ai-install"') && backendSrc.includes('data-melo-act="ai-pull"') && backendSrc.includes("melo-ai-setup-note"));
+check("Test connection actually generates (MELLO-OK probe)", backendSrc.includes("/api/generate") && backendSrc.includes("MELLO-OK"));
+check("setup status peek/poll wired (backend + settingsView kick)", backendSrc.includes("aiSetupPeek") && backendSrc.includes("aiSetupPoll") && appSrc.includes("aiSetupPeek"));
+check("sync failures hint at Gmail IMAP setting", backendSrc.includes("Enable IMAP"));
+
 /* --- final --- */
 console.log("");
 if (errors.length) {
