@@ -14,8 +14,8 @@ window.MELO_DATA = {
   /* ---- categories: hues configurable in Settings -> Colour rules ---- */
   categories: [
     { id: "urgent",   name: "Urgent",   hue: "#E5484D" },
-    { id: "work",     name: "Work",     hue: "#2E86E0" },
     { id: "money",    name: "Money",    hue: "#2FA36B" },
+    { id: "work",     name: "Work",     hue: "#2E86E0" },
     { id: "school",   name: "School",   hue: "#0EA5B7" },
     { id: "personal", name: "Personal", hue: "#E8963C" },
     { id: "news",     name: "News",     hue: "#8A93A6" }

@@ -3,7 +3,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use melo_core::{ai, config, db, mail, oauth, Core, CoreResult};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use tauri::State;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -22,9 +22,10 @@ struct Pending {
     client_secret: String,
 }
 
+#[derive(Clone)]
 struct AppCore {
-    inner: Mutex<Core>,
-    pending: Mutex<Option<Pending>>,
+    inner: Arc<Mutex<Core>>,
+    pending: Arc<Mutex<Option<Pending>>>,
 }
 
 struct ResolvedAuth {
@@ -67,7 +68,7 @@ fn effective_client(google_id: &str, google_secret: &str, ms_id: &str, provider:
     }
 }
 
-fn resolve_account_auth(state: &State<'_, AppCore>, account_id: i64) -> CmdResult<ResolvedAuth> {
+fn resolve_account_auth(state: &AppCore, account_id: i64) -> CmdResult<ResolvedAuth> {
     let (email, provider, mut creds, client_id, client_secret) = {
         let core = state.inner.lock().unwrap();
         let (email, provider) = {
@@ -115,7 +116,7 @@ fn resolve_account_auth(state: &State<'_, AppCore>, account_id: i64) -> CmdResul
     Ok(ResolvedAuth { email, provider, creds, token })
 }
 
-fn resolve_remote_folder(state: &State<'_, AppCore>, account_id: i64, canonical: &str) -> CmdResult<String> {
+fn resolve_remote_folder(state: &AppCore, account_id: i64, canonical: &str) -> CmdResult<String> {
     let core = state.inner.lock().unwrap();
     let conn = core.db.lock().unwrap();
     let remote = map(db::folder_remote_name(&conn, account_id, canonical))?;
@@ -298,8 +299,17 @@ fn remove_account(state: State<'_, AppCore>, id: i64) -> CmdResult<serde_json::V
 
 /// Sync one account's folders (INBOX + mapped standard folders). Cap 200/run.
 #[tauri::command(rename_all = "snake_case")]
-fn sync_account(state: State<'_, AppCore>, account_id: i64) -> CmdResult<serde_json::Value> {
-    let auth = resolve_account_auth(&state, account_id)?;
+async fn sync_account<'a>(state: State<'a, AppCore>, account_id: i64) -> CmdResult<serde_json::Value> {
+    // IMAP sync is network-bound — run it off the main thread so the window
+    // never stalls (the whole-app freeze class of bugs).
+    let app = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || sync_account_blocking(&app, account_id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn sync_account_blocking(state: &AppCore, account_id: i64) -> CmdResult<serde_json::Value> {
+    let auth = resolve_account_auth(state, account_id)?;
     let mut session = map(mail::imap_connect(&auth.email, &auth.creds, &auth.token))?;
     let infos = map(mail::list_folder_infos(&mut session)).unwrap_or_default();
     let resolved = mail::resolve_folders(&infos);
@@ -349,6 +359,7 @@ fn sync_account(state: State<'_, AppCore>, account_id: i64) -> CmdResult<serde_j
                         preview: &m.preview,
                         body_text: &m.body_text,
                         body_html: &m.body_html,
+                        list_unsub: &m.list_unsub,
                         size: m.size,
                     },
                 ))?;
@@ -486,8 +497,8 @@ fn save_draft(
 
 /// Explicit send only. "Nothing sent automatically, ever."
 #[tauri::command(rename_all = "snake_case")]
-fn send_email(
-    state: State<'_, AppCore>,
+async fn send_email<'a>(
+    state: State<'a, AppCore>,
     account_id: i64,
     to: String,
     cc: String,
@@ -495,7 +506,26 @@ fn send_email(
     body_text: String,
     body_html: String,
 ) -> CmdResult<()> {
-    let auth = resolve_account_auth(&state, account_id)?;
+    // SMTP + IMAP append can take seconds — keep it off the main thread
+    // (this was the "send freezes the whole app" bug) and let the UI spin.
+    let app = state.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        send_email_blocking(&app, account_id, to, cc, subject, body_text, body_html)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+fn send_email_blocking(
+    state: &AppCore,
+    account_id: i64,
+    to: String,
+    cc: String,
+    subject: String,
+    body_text: String,
+    body_html: String,
+) -> CmdResult<()> {
+    let auth = resolve_account_auth(state, account_id)?;
     let raw = map(mail::send_email(
         &auth.email,
         &auth.creds,
@@ -509,7 +539,7 @@ fn send_email(
 
     // Gmail SMTP saves Sent automatically; for Outlook/custom IMAP, append to Sent if resolved.
     if auth.provider != "google" {
-        let sent_remote = resolve_remote_folder(&state, account_id, "Sent")?;
+        let sent_remote = resolve_remote_folder(state, account_id, "Sent")?;
         if let Ok(mut session) = mail::imap_connect(&auth.email, &auth.creds, &auth.token) {
             let _ = mail::append_sent(&mut session, &sent_remote, &raw);
             let _ = session.logout();
@@ -527,6 +557,9 @@ fn save_ai_config(
     cloud_base_url: String,
     cloud_model: String,
     cloud_api_key: String,
+    route_draft: Option<String>,
+    route_summary: Option<String>,
+    route_tone: Option<String>,
 ) -> CmdResult<serde_json::Value> {
     let mut core = state.inner.lock().unwrap();
     core.config.ai_provider = ai_provider.trim().to_string();
@@ -534,6 +567,15 @@ fn save_ai_config(
     core.config.ollama_model = ollama_model.trim().to_string();
     core.config.cloud_base_url = cloud_base_url.trim().to_string();
     core.config.cloud_model = cloud_model.trim().to_string();
+    if let Some(v) = route_draft {
+        core.config.route_draft = v.trim().to_string();
+    }
+    if let Some(v) = route_summary {
+        core.config.route_summary = v.trim().to_string();
+    }
+    if let Some(v) = route_tone {
+        core.config.route_tone = v.trim().to_string();
+    }
     if !cloud_api_key.trim().is_empty() {
         core.creds.cloud_api_key = cloud_api_key.trim().to_string();
     }
@@ -764,8 +806,13 @@ fn ai_setup_pull(model: String) -> CmdResult<serde_json::Value> {
 }
 
 #[tauri::command(rename_all = "snake_case")]
-fn ai_complete(state: State<'_, AppCore>, system: String, prompt: String) -> CmdResult<String> {
-    let (provider, ollama_url, ollama_model, cloud_base_url, cloud_model, api_key) = {
+fn ai_complete(
+    state: State<'_, AppCore>,
+    system: String,
+    prompt: String,
+    feature: Option<String>,
+) -> CmdResult<String> {
+    let (provider, ollama_url, mut ollama_model, cloud_base_url, mut cloud_model, api_key, routes) = {
         let core = state.inner.lock().unwrap();
         (
             core.config.ai_provider.clone(),
@@ -774,8 +821,28 @@ fn ai_complete(state: State<'_, AppCore>, system: String, prompt: String) -> Cmd
             core.config.cloud_base_url.clone(),
             core.config.cloud_model.clone(),
             core.creds.cloud_api_key.clone(),
+            (
+                core.config.route_draft.clone(),
+                core.config.route_summary.clone(),
+                core.config.route_tone.clone(),
+            ),
         )
     };
+    // AI router (P1): per-feature model override. Button-triggered only, as ever.
+    let route = match feature.as_deref() {
+        Some("draft") => routes.0,
+        Some("summary") => routes.1,
+        Some("tone") => routes.2,
+        _ => String::new(),
+    };
+    let route = route.trim().to_string();
+    if !route.is_empty() {
+        if provider == "ollama" {
+            ollama_model = route;
+        } else {
+            cloud_model = route;
+        }
+    }
     let mut messages = Vec::new();
     if !system.is_empty() {
         messages.push(ai::AiMessage { role: "system".into(), content: system });
@@ -829,7 +896,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
-        .manage(AppCore { inner: Mutex::new(core), pending: Mutex::new(None) })
+        .manage(AppCore { inner: Arc::new(Mutex::new(core)), pending: Arc::new(Mutex::new(None)) })
         .invoke_handler(tauri::generate_handler![
             core_status,
             save_signin_config,

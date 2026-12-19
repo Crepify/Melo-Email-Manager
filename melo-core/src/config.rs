@@ -29,6 +29,13 @@ pub struct Config {
     pub cloud_base_url: String,
     #[serde(default)]
     pub cloud_model: String,
+    // AI router (P1): per-feature model overrides; empty = use the main model.
+    #[serde(default)]
+    pub route_draft: String,
+    #[serde(default)]
+    pub route_summary: String,
+    #[serde(default)]
+    pub route_tone: String,
 }
 
 impl Config {

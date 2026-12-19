@@ -89,6 +89,12 @@ pub fn open(path: &std::path::Path) -> CoreResult<Connection> {
         "attachments_json",
         "ALTER TABLE messages ADD COLUMN attachments_json TEXT DEFAULT '[]'",
     )?;
+    ensure_column(
+        &conn,
+        "messages",
+        "list_unsub",
+        "ALTER TABLE messages ADD COLUMN list_unsub TEXT DEFAULT ''",
+    )?;
     conn.execute(
         "CREATE INDEX IF NOT EXISTS idx_msg_date_ts ON messages(account_id, folder, date_ts DESC, uid DESC)",
         [],
@@ -147,6 +153,7 @@ pub struct NewMessage<'a> {
     pub preview: &'a str,
     pub body_text: &'a str,
     pub body_html: &'a str,
+    pub list_unsub: &'a str,
     pub size: i64,
 }
 
@@ -154,8 +161,8 @@ pub fn upsert_message(conn: &Connection, m: &NewMessage<'_>) -> CoreResult<()> {
     conn.execute(
         "INSERT INTO messages (account_id, folder, remote_folder, uid, message_id, in_reply_to, refs,
            from_addr, from_name, to_addrs, cc_addrs, subject, date, date_ts, flags,
-           has_attachments, attachments_json, preview, body_text, body_html, size)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)
+           has_attachments, attachments_json, preview, body_text, body_html, list_unsub, size)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22)
          ON CONFLICT(account_id, folder, uid) DO UPDATE SET
            remote_folder=excluded.remote_folder,
            date_ts=CASE WHEN excluded.date_ts > 0 THEN excluded.date_ts ELSE messages.date_ts END,
@@ -163,6 +170,7 @@ pub fn upsert_message(conn: &Connection, m: &NewMessage<'_>) -> CoreResult<()> {
            preview=excluded.preview,
            body_text=excluded.body_text,
            body_html=excluded.body_html,
+           list_unsub=excluded.list_unsub,
            has_attachments=excluded.has_attachments,
            attachments_json=excluded.attachments_json",
         params![
@@ -186,6 +194,7 @@ pub fn upsert_message(conn: &Connection, m: &NewMessage<'_>) -> CoreResult<()> {
             m.preview,
             m.body_text,
             m.body_html,
+            m.list_unsub,
             m.size,
         ],
     )?;
@@ -212,7 +221,7 @@ pub fn list_messages(
     let mut stmt = conn.prepare(
         "SELECT id, account_id, folder, remote_folder, uid, message_id, in_reply_to, refs,
                 from_addr, from_name, to_addrs, cc_addrs, subject, date, date_ts, flags,
-                has_attachments, attachments_json, preview, body_text, body_html, size
+                has_attachments, attachments_json, preview, body_text, body_html, size, list_unsub
          FROM messages
          WHERE (?1 = 0 OR account_id = ?1)
            AND (?2 = '' OR folder = ?2)
@@ -247,7 +256,8 @@ pub fn list_messages(
             "preview": r.get::<_, String>(18)?,
             "bodyText": r.get::<_, String>(19)?,
             "bodyHtml": r.get::<_, String>(20)?,
-            "size": r.get::<_, i64>(21)?
+            "size": r.get::<_, i64>(21)?,
+            "listUnsub": r.get::<_, String>(22).unwrap_or_default()
         }))
     })?;
     Ok(rows.collect::<Result<Vec<_>, _>>()?)

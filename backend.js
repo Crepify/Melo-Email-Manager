@@ -17,7 +17,7 @@
 
   const CATEGORY_RULES = [
     ["urgent", /\b(urgent|asap|action required|final reminder|deadline|immediately)\b/i],
-    ["money", /\b(invoice|payment|receipt|refund|billing|salary|payroll|transaction)\b/i],
+    ["money", /\b(invoice|payment|receipt|refund|billing|salary|payroll|transaction|debit|debited|credited|upi|bank|atm|withdraw|imps|neft|rtgs)\b/i],
     ["work", /\b(meeting|standup|review|sprint|deploy|report|proposal|interview|agenda)\b/i],
     ["school", /\b(assignment|exam|course|lecture|homework|semester|syllabus|professor)\b/i],
     ["news", /\b(newsletter|digest|weekly update|unsubscribe)\b/i],
@@ -35,6 +35,14 @@
 
   function guessCategory(r, folder) {
     if (folder === "junk") return "news";
+    // Explicit bracket tags win first: subject "[urgent]" → urgent. Every
+    // class can opt into the same rule (custom labels are honoured app-side).
+    const tag = /\[([a-z]{3,20})\]/i.exec(r.subject || "");
+    if (tag) {
+      const id = tag[1].toLowerCase();
+      const cats = (window.MELO_DATA && window.MELO_DATA.categories) || [];
+      if (cats.some((c) => c.id === id)) return id;
+    }
     const hay = `${r.subject || ""} ${r.fromAddr || ""} ${r.preview || ""}`;
     for (const [id, re] of CATEGORY_RULES) if (re.test(hay)) return id;
     return "personal";
@@ -71,6 +79,18 @@
       .replace(/\s+/g, " ")
       .trim();
   }
+  // Tracking protection (P0): strip 1×1 / hidden pixel trackers from HTML
+  // mail. Real images (logos, banners) stay visible — nothing else changes.
+  function stripTrackers(html) {
+    if (!html) return html;
+    return String(html).replace(/<img\b[^>]*>/gi, (tag) => {
+      const m = tag.match(/(?:width|height)\s*=\s*["']?(\d{1,3})["']?/i);
+      const tiny = m && Number(m[1]) <= 2;
+      const hidden = /display\s*:\s*none|visibility\s*:\s*hidden/i.test(tag);
+      const pixelish = /\/px\/|\/pixel|open\.tracking|open\.list-manage|open\.mlstat|doubleclick|track\./i.test(tag);
+      return tiny || hidden || pixelish ? "" : tag;
+    });
+  }
   function toAppMsg(r, account, folder) {
     const body = r.bodyText && r.bodyText.trim() ? r.bodyText : stripHtml(r.bodyHtml);
     const dateTs = Number(r.dateTs || 0) || Math.floor(Date.parse(r.date || "") / 1000) || 0;
@@ -91,7 +111,8 @@
       subject: r.subject || "(no subject)",
       preview: r.preview || body.slice(0, 140),
       body: body || r.preview || "(empty message)",
-      bodyHtml: r.bodyHtml || "",
+      bodyHtml: stripTrackers(r.bodyHtml || ""),
+      listUnsub: String(r.listUnsub || "").trim(),
       time: when.time,
       day: when.day,
       dateRaw: r.date || "",
@@ -329,9 +350,9 @@
       }
     },
 
-    async completeAI(system, prompt) {
+    async completeAI(system, prompt, feature) {
       if (!invoke) return null;
-      return await invoke("ai_complete", { system: system || "", prompt });
+      return await invoke("ai_complete", { system: system || "", prompt, feature: feature || null });
     },
 
     /* fire-and-forget real send; sendMail() keeps its optimistic UI */
@@ -489,6 +510,7 @@
             <div style="display:flex;gap:8px;flex-wrap:wrap">
               <button class="btn btn-quiet" data-melo-act="ai-install" id="melo-ai-install-btn">Install Ollama</button>
               <button class="btn btn-quiet" data-melo-act="ai-pull" id="melo-ai-pull-btn">Pull model</button>
+              <button class="btn btn-ghost" data-melo-act="test-ai" id="melo-ai-test-btn">Test connection</button>
             </div>
           </div>
           <details class="disclosure">
@@ -499,6 +521,9 @@
               <label class="field-lbl">Cloud base URL <input class="input" id="melo-ai-cbase" placeholder="https://api.openai.com/v1" value="${escHtml(acc("cloud_base_url", ""))}"></label>
               <label class="field-lbl">Cloud model <input class="input" id="melo-ai-cmodel" placeholder="gpt-4o-mini / claude-sonnet-4-5" value="${escHtml(acc("cloud_model", ""))}"></label>
               <label class="field-lbl">Cloud API key <input class="input" id="melo-ai-ckey" type="password" placeholder="${acc("has_cloud_key") ? "••• saved (leave blank to keep)" : "sk-…"}"></label>
+              <label class="field-lbl">Router — reply drafts (model) <input class="input" id="melo-ai-rdraft" placeholder="blank = main model" value="${escHtml(acc("route_draft", ""))}"></label>
+              <label class="field-lbl">Router — summaries (model) <input class="input" id="melo-ai-rsummary" placeholder="blank = main model" value="${escHtml(acc("route_summary", ""))}"></label>
+              <label class="field-lbl">Router — tone rewrites (model) <input class="input" id="melo-ai-rtone" placeholder="blank = main model" value="${escHtml(acc("route_tone", ""))}"></label>
               <div style="display:flex;gap:8px">
                 <button class="btn btn-quiet" data-melo-act="save-ai">Save AI settings</button>
                 <button class="btn btn-ghost" data-melo-act="test-ai">Test connection</button>
@@ -626,6 +651,9 @@ if (!ready) {
             cloud_base_url: val("melo-ai-cbase"),
             cloud_model: val("melo-ai-cmodel"),
             cloud_api_key: val("melo-ai-ckey"),
+            route_draft: val("melo-ai-rdraft"),
+            route_summary: val("melo-ai-rsummary"),
+            route_tone: val("melo-ai-rtone"),
           });
           this.status("AI settings saved.");
         } else if (act === "test-ai") {
@@ -738,6 +766,15 @@ if (!ready) {
         }
         const pullBtn = this.el("melo-ai-pull-btn");
         if (pullBtn) pullBtn.disabled = !!st.pull_running || (!st.ollama_bin && !st.ollama_alive);
+        // Buttons retire when their job is done: Install hides once Ollama is
+        // present, Pull hides once the configured model is already there.
+        const installBtn = this.el("melo-ai-install-btn");
+        if (installBtn) installBtn.style.display = (st.ollama_bin || st.ollama_alive) ? "none" : "";
+        if (pullBtn) {
+          const have = (st.ollama_models || []).map(String);
+          const want = String(st.configured_model || "");
+          pullBtn.style.display = (st.ollama_alive && want && have.includes(want)) ? "none" : "";
+        }
       } catch (e) { /* settings show the error */ }
       this._aiPeeking = false;
     },

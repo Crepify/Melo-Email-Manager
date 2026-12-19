@@ -84,6 +84,9 @@ impl Core {
             "ollama_model": self.config.ollama_model,
             "cloud_base_url": self.config.cloud_base_url,
             "cloud_model": self.config.cloud_model,
+            "route_draft": self.config.route_draft,
+            "route_summary": self.config.route_summary,
+            "route_tone": self.config.route_tone,
             "has_cloud_key": !self.creds.cloud_api_key.is_empty(),
         }))
     }

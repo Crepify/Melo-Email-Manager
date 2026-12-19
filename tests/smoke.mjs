@@ -211,6 +211,45 @@ check("xoauth2_raw builds the unencoded user/auth/terminator string",
   mailRs.includes("fn xoauth2_raw(email: &str, access_token: &str) -> String")
   && mailRs.includes('format!("user={email}\\x01auth=Bearer {access_token}\\x01\\x01")'));
 
+/* --- v0.7.0 batch: freeze fix, filters, light mail, labels, P0/P1 --- */
+const dbRs = fs.readFileSync(BASE + "melo-core/src/db.rs", "utf8");
+const dataSrc = fs.readFileSync(BASE + "data.js", "utf8");
+check("send + sync run off the main thread (async spawn_blocking — no app freeze)",
+  mainSrc.includes("async fn send_email") && mainSrc.includes("spawn_blocking")
+  && mainSrc.includes("async fn sync_account") && mainSrc.includes("send_email_blocking"));
+check("account filter compares ids as strings (numeric account ids broke per-account view)",
+  appSrc.includes('String(e.accountId) === String(S.acct)') && appSrc.includes("String(e.accountId) === String(id)"));
+check("mail canvas is always light (emails render as designed, theme only dresses chrome)",
+  appSrc.includes("background:#ffffff") && !appSrc.includes('background:${dark ? "#1b1c20"'));
+check("undo-send holds the mail5s with a visible spinner + Undo",
+  appSrc.includes("sendHold") && appSrc.includes("Send cancelled") && appSrc.includes('"Sending in 5s…"'));
+check("block sender + one-click unsubscribe (List-Unsubscribe) actions",
+  appSrc.includes('data-act="block:') && appSrc.includes('data-act="unsub:')
+  && mailRs.includes("list-unsubscribe") && dbRs.includes("list_unsub"));
+check("labels config: add/remove, priority up/down, sidebar folders",
+  appSrc.includes("label-add") && appSrc.includes("label-pri:") && appSrc.includes("label-folder:"));
+check("bracket tags classify ([urgent] etc. + per-label words, priority-ordered effCat)",
+  appSrc.includes("function effCat") && appSrc.includes("function catOrder")
+  && backendSrc.includes("\\[([a-z]{3,20})\\]"));
+check("money rule catches bank/UPI debits (HDFC alerts → Money, below Urgent)",
+  backendSrc.includes("debited|credited|upi") && dataSrc.indexOf('"money"') < dataSrc.indexOf('"work"'));
+check("tracking pixels stripped while real images stay",
+  backendSrc.includes("function stripTrackers"));
+check("Ollama setup: visible Test connection + buttons retire when done",
+  backendSrc.includes('melo-ai-test-btn') && backendSrc.includes("installBtn.style.display")
+  && backendSrc.includes("pullBtn.style.display"));
+check("AI router: per-feature model routes saved + honored (draft/summary/tone)",
+  mainSrc.includes("route_draft") && mainSrc.includes("Some(\"draft\")")
+  && backendSrc.includes("melo-ai-rdraft") && appSrc.includes('"summary"'));
+check("scheduled sends fire while Melo is open (local scheduler, honest label)",
+  appSrc.includes("function firePendingSends") && appSrc.includes("function queueScheduled"));
+check("multi-term local search (every term must match, zero servers)",
+  appSrc.includes("terms.every"));
+check("urgent rows carry the translucent wash class",
+  appSrc.includes("cat-${effCat(e)}") && fs.readFileSync(BASE + "styles.css", "utf8").includes(".msg-row.cat-urgent"));
+check("AI draft + tone rewrite routed through the router features",
+  appSrc.includes('completeAI(sys, prompt, "draft")') && appSrc.includes('completeAI(sys, prev, "tone")'));
+
 /* --- final --- */
 console.log("");
 if (errors.length) {
@@ -219,3 +258,4 @@ if (errors.length) {
   process.exit(1);
 }
 console.log("ALL CLEAN — boot + full interaction pass with zero JS errors");
+process.exit(0); // module-level schedulers (send-later tick) keep the loop alive

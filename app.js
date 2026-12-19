@@ -57,7 +57,31 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-const cat = (id) => D.categories.find((c) => c.id === id) || D.categories[0];
+const cat = (id) => D.categories.find((c) => c.id === id) || (S.labels || []).find((l) => l.id === id) || D.categories[0];
+function isAiReady() {
+  return !!(isLiveDesktop() && window.MELO && window.MELO.live && S.aiOn
+    && window.MELO.state && window.MELO.state.ai_provider);
+}
+/* Effective category: explicit bracket tags ([urgent], [money], [mylabel] …)
+   are checked first in priority order (highest wins), then the local keyword
+   guess from sync. Priority = position in catOrder (user-reorderable). */
+function catOrder() {
+  const base = (S.catOrder && S.catOrder.length) ? S.catOrder.slice() : D.categories.map((c) => c.id);
+  for (const l of (S.labels || [])) if (!base.includes(l.id)) base.push(l.id);
+  return base;
+}
+function effCat(e) {
+  const subj = String(e.subject || "");
+  for (const id of catOrder()) {
+    const lbl = (S.labels || []).find((l) => l.id === id);
+    const word = lbl ? (lbl.bracket || lbl.id) : id;
+    if (word && new RegExp("\\[" + String(word).replace(/[.*+?^${}()|[\]\\]/g, "\\$&") + "\\]", "i").test(subj)) return id;
+  }
+  return e.category;
+}
+function labelCount(id) {
+  return visibleEmails().filter((e) => e.folder === "inbox" && effCat(e) === id).length;
+}
 const acct = (id) => D.accounts.find((a) => a.id === id) || D.accounts[0] || { id: "none", name: "Mail", email: "", hue: "#6E6E73", initials: "M" };
 const isDark = () => S.theme === "dark";
 const isStarred = (e) => !!(e && (e.starred || S.star[e.id]));
@@ -85,6 +109,8 @@ const ICONS = {
   x: '<path d="M6 6l12 12M18 6L6 18"/>',
   refresh: '<path d="M20 7v5h-5"/><path d="M4 12a8 8 0 0 1 14.5-4.7L20 12M4 17v-5h5"/><path d="M20 12a8 8 0 0 1-14.5 4.7L4 12"/>',
   sparkle: '<path d="M12 4l1.6 4.4L18 10l-4.4 1.6L12 16l-1.6-4.4L6 10l4.4-1.6z"/>',
+  ban: '<circle cx="12" cy="12" r="8.5"/><path d="M6.2 6.2l11.6 11.6"/>',
+  tag: '<path d="M3.5 12.5V4h8.5l8 8-8.5 8.5z"/><circle cx="8" cy="8" r="1.3"/>',
   reply: '<path d="M9 14L4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v4.5"/>',
   mail: '<rect x="3.5" y="5.5" width="17" height="13" rx="2"/><path d="M4 7l8 6 8-6"/>',
   mailOpen: '<path d="M4 10l8-5 8 5v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><path d="M4 10l8 5 8-5"/>',
@@ -140,32 +166,42 @@ function anchorModal() {
 
 /* ---------------- data queries ---------------- */
 function visibleEmails() {
-  return D.emails.filter((e) => !S.hiddenAccts.includes(e.accountId));
+  const blocked = S.blocked || [];
+  return D.emails.filter((e) =>
+    !S.hiddenAccts.includes(e.accountId)
+    && !blocked.includes(String(e.fromEmail || "").toLowerCase())
+  );
 }
 
 function mailList() {
   let list = visibleEmails();
   if (S.route === "today") {
-    list = list.filter((e) => e.folder === "inbox" && (e.unread || isStarred(e) || e.category === "urgent"));
+    list = list.filter((e) => e.folder === "inbox" && (e.unread || isStarred(e) || effCat(e) === "urgent"));
   } else if (S.route === "inbox") {
     list = list.filter((e) => e.folder === "inbox");
-  } else if (S.route === "folder:starred") {
+  } else if (S.route.startsWith("folder:starred")) {
     list = list.filter((e) => isStarred(e));
   } else if (S.route.startsWith("folder:")) {
     list = list.filter((e) => e.folder === S.route.slice(7));
+  } else if (S.route.startsWith("label:")) {
+    const lid = S.route.slice(6);
+    list = list.filter((e) => e.folder === "inbox" && effCat(e) === lid);
   }
 
-  if (S.acct !== "all") list = list.filter((e) => e.accountId === S.acct);
+  if (S.acct !== "all") list = list.filter((e) => String(e.accountId) === String(S.acct));
 
   if (S.cat === "unread") list = list.filter((e) => e.unread);
   else if (S.cat === "starred") list = list.filter((e) => isStarred(e));
-  else if (S.cat !== "all") list = list.filter((e) => e.category === S.cat);
+  else if (S.cat !== "all") list = list.filter((e) => effCat(e) === S.cat);
 
   if (S.q.trim()) {
-    const q = S.q.toLowerCase();
-    list = list.filter((e) =>
-      `${e.subject} ${e.fromName} ${e.fromEmail} ${e.preview}`.toLowerCase().includes(q)
-    );
+    // Local multi-term search (P1 v1): every term must match somewhere —
+    // "hdfc refund" finds the refund mail from HDFC with zero servers.
+    const terms = S.q.toLowerCase().split(/\s+/).filter(Boolean);
+    list = list.filter((e) => {
+      const hay = `${e.subject} ${e.fromName} ${e.fromEmail} ${e.preview}`.toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
   }
   return list;
 }
@@ -173,8 +209,9 @@ function mailList() {
 function unreadCount(route) {
   const list = visibleEmails();
   if (route === "today") {
-    return list.filter((e) => e.folder === "inbox" && (e.unread || isStarred(e) || e.category === "urgent")).length;
+    return list.filter((e) => e.folder === "inbox" && (e.unread || isStarred(e) || effCat(e) === "urgent")).length;
   }
+  if (route.startsWith("label:")) return list.filter((e) => e.folder === "inbox" && effCat(e) === route.slice(6)).length;
   if (route === "inbox") return list.filter((e) => e.folder === "inbox" && e.unread).length;
   if (route === "starred") return list.filter((e) => isStarred(e) && e.unread).length;
   if (route === "drafts") return list.filter((e) => e.folder === "drafts").length;
@@ -182,13 +219,17 @@ function unreadCount(route) {
 }
 
 function acctUnread(id) {
-  return D.emails.filter((e) => e.accountId === id && e.folder === "inbox" && e.unread).length;
+  return D.emails.filter((e) => String(e.accountId) === String(id) && e.folder === "inbox" && e.unread).length;
 }
 
 function routeTitle() {
   if (S.route === "today") return "Today";
   if (S.route === "inbox") return "Inbox";
   if (S.route === "settings") return "Settings";
+  if (S.route.startsWith("label:")) {
+    const c = cat(S.route.slice(6));
+    return c ? c.name : "Label";
+  }
   if (S.route.startsWith("folder:")) {
     const fid = S.route.slice(7);
     const f = D.folders.find((x) => x.id === fid);
@@ -234,6 +275,7 @@ function renderRail() {
     <div class="rail-section">Folders</div>
     <nav class="nav-list" aria-label="Folders">
       ${secondaryFolders.map((f) => navBtn("folder:" + f.id, f.icon === "alert" ? "alert" : f.icon, f.name, f.id === "drafts" ? unreadCount("drafts") : 0)).join("")}
+      ${(S.labelFolders || []).map((id) => { const c = cat(id); return c ? navBtn("label:" + id, "tag", c.name, labelCount(id)) : ""; }).join("")}
     </nav>
 
     ${realAccts.length ? `
@@ -243,7 +285,7 @@ function renderRail() {
           ${icon("layers", 15)}<span class="nav-txt">All accounts</span>
         </button>
         ${realAccts.map((a) => `
-          <button class="nav-btn ${S.acct === a.id ? "active" : ""}" data-act="acct:${a.id}" title="${esc(a.email)}">
+          <button class="nav-btn ${String(S.acct) === String(a.id) ? "active" : ""}" data-act="acct:${a.id}" title="${esc(a.email)}">
             <span class="acct-dot" style="background:${a.hue}"></span>
             <span class="nav-txt">${esc(a.name)}</span>
             ${acctUnread(a.id) ? `<span class="nav-count">${acctUnread(a.id)}</span>` : ""}
@@ -313,7 +355,7 @@ function renderListPane() {
       <div class="filter-bar" role="tablist" aria-label="Filter messages">
         ${filterChip("all", "All")}
         ${filterChip("unread", "Unread")}
-        ${D.categories.slice(0, 3).map((c) => filterChip(c.id, c.name, c.hue)).join("")}
+        ${catOrder().slice(0, 3).map((id) => { const c = cat(id); return c ? filterChip(c.id, c.name, c.hue) : ""; }).join("")}
       </div>
       <div style="display:flex;justify-content:flex-end;padding:8px 2px 0">
         <div class="seg" role="group" aria-label="Inbox layout">
@@ -340,7 +382,7 @@ function renderListPane() {
               const starred = isStarred(e);
               const a = acct(e.accountId);
               return `
-              <div class="msg-row ${e.unread ? "unread" : ""} ${sel ? "selected" : ""}"
+              <div class="msg-row ${e.unread ? "unread" : ""} ${sel ? "selected" : ""} cat-${effCat(e)}"
                 data-act="open:${e.id}" data-id="${e.id}" tabindex="0" role="button"
                 aria-label="${esc(e.subject)} from ${esc(e.fromName)}">
                 <div class="msg-unread-slot">
@@ -445,11 +487,16 @@ function renderReadPane() {
       <button class="icon-btn" data-act="later:${e.id}" aria-label="Snooze" title="Snooze">
         ${icon("clock", 16)}
       </button>
+      ${e.listUnsub ? `<button class="icon-btn" data-act="unsub:${e.id}" aria-label="Unsubscribe" title="Unsubscribe (List-Unsubscribe)">${icon("mail", 16)}</button>` : ""}
+      <button class="icon-btn" data-act="block:${e.id}" aria-label="Block sender" title="Block sender">
+        ${icon("ban", 16)}
+      </button>
+      ${isAiReady() ? `<button class="icon-btn" data-act="summ:${e.id}" aria-label="Summarize" title="Summarize with AI">${icon("sparkle", 16)}</button>` : ""}
       <button class="icon-btn" data-act="trash:${e.id}" aria-label="Move to Trash" title="Delete">
         ${icon("trash", 16)}
       </button>
       <div class="spacer"></div>
-      <span class="num-tab" style="font-size:12px;color:var(--text-tertiary)">${esc(cat(e.category).name)}</span>
+      <span class="num-tab" style="font-size:12px;color:var(--text-tertiary)">${esc(cat(effCat(e)).name)}</span>
     </div>
 
     <article class="read-article">
@@ -485,8 +532,9 @@ function renderReadPane() {
   if (hasHtml) {
     const frame = $("#reader-html-frame");
     if (frame) {
-      const dark = isDark();
-      const safeCss = `<style>html,body{margin:0;padding:16px 18px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;font-size:14.5px;line-height:1.65;color:${dark ? "#f5f5f7" : "#1d1d1f"};background:${dark ? "#1b1c20" : "#ffffff"};overflow-wrap:anywhere;}a{color:${dark ? "#5cb0ff" : "#0066cc"};}img{max-width:100%;height:auto;}</style>`;
+      // Mail always renders on a white canvas — emails are designed for light
+      // backgrounds; the app theme only dresses Melo's own chrome.
+      const safeCss = `<style>html,body{margin:0;padding:16px 18px;font-family:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif;font-size:14.5px;line-height:1.65;color:#1d1d1f;background:#ffffff;overflow-wrap:anywhere;}a{color:#0066cc;}img{max-width:100%;height:auto;}</style>`;
       frame.srcdoc = `<!doctype html><meta charset="utf-8">${safeCss}${e.bodyHtml}`;
     }
   }
@@ -528,6 +576,46 @@ function settingsView() {
           <button class="btn ${S.reduceTransparency ? "btn-primary" : "btn-quiet"}" data-act="toggle-transparency" aria-pressed="${!!S.reduceTransparency}">
             ${S.reduceTransparency ? "On" : "Off"}
           </button>
+        </div>
+      </div>
+    </section>
+
+    <section>
+      <div class="group-title">Labels &amp; classes</div>
+      <div class="group">
+        <div class="set-row" style="flex-direction:column;align-items:stretch;gap:6px">
+          <div class="set-lbl"><b>Priority order</b><span>↑ raises a class, ↓ lowers it — highest wins when several match. Bracket tags like <span class="kbd">[urgent]</span> in a subject always win. <b>Folder</b> shows a class in the left sidebar.</span></div>
+        </div>
+        ${catOrder().map((id, i) => {
+          const c = cat(id);
+          if (!c) return "";
+          const custom = (S.labels || []).find((l) => l.id === id);
+          const word = custom ? (custom.bracket || id) : id;
+          return `<div class="set-row">
+            <span class="filter-dot" style="background:${c.hue}"></span>
+            <div class="set-lbl" style="flex:1"><b>${esc(c.name)}</b><span>${custom ? "custom" : "built-in"} · tag <span class="kbd">[${esc(word)}]</span></span></div>
+            <button class="btn btn-quiet" data-act="label-pri:${id}:-1" aria-label="Raise ${esc(c.name)} priority">↑</button>
+            <span style="width:26px;text-align:center;font-size:12px;color:var(--text-tertiary)">${i + 1}</span>
+            <button class="btn btn-quiet" data-act="label-pri:${id}:1" aria-label="Lower ${esc(c.name)} priority">↓</button>
+            <button class="btn ${(S.labelFolders || []).includes(id) ? "btn-primary" : "btn-quiet"}" data-act="label-folder:${id}">Folder</button>
+            ${custom ? `<button class="btn btn-quiet" data-act="label-del:${id}">Remove</button>` : ""}
+          </div>`;
+        }).join("")}
+        <div class="set-row">
+          <div class="set-lbl"><b>New label</b><span>Name + bracket word (e.g. pay → <span class="kbd">[pay]</span>) + colour.</span></div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap">
+            <input class="input" id="melo-label-name" placeholder="Name" style="width:110px">
+            <input class="input" id="melo-label-bracket" placeholder="tag" style="width:70px">
+            <select class="select" id="melo-label-hue" style="width:120px">
+              <option value="#5b8af5">Blue</option>
+              <option value="#7b6ef6">Violet</option>
+              <option value="#2f9e6e">Green</option>
+              <option value="#c2683a">Orange</option>
+              <option value="#b04a6e">Rose</option>
+              <option value="#3a8fa8">Teal</option>
+            </select>
+            <button class="btn btn-primary" data-act="label-add">Add</button>
+          </div>
         </div>
       </div>
     </section>
@@ -801,7 +889,7 @@ function genDraft(btn) {
     const toCtx = composeState.to ? `To: ${composeState.to}\n` : "";
     const prompt = `${toCtx}${ctx}Existing draft:\n${prevVal || "(empty)"}\n\nInstruction: ${say}`;
     if (btn) { btn.disabled = true; btn.dataset.orig = btn.innerHTML; btn.textContent = "Drafting…"; }
-    window.MELO.completeAI(sys, prompt)
+    window.MELO.completeAI(sys, prompt, "draft")
       .then((out) => {
         if (out && out.trim()) applyDraftResult(out.trim(), prevVal);
         else toast("AI returned an empty draft");
@@ -833,7 +921,7 @@ function applyTone(tone, btn) {
   if (isLiveDesktop() && window.MELO.state && window.MELO.state.ai_provider) {
     const sys = `Rewrite this email draft to be ${tone}. Return ONLY the rewritten email body.`;
     if (btn) { btn.disabled = true; btn.dataset.orig = btn.textContent; btn.textContent = "Rewriting…"; }
-    window.MELO.completeAI(sys, prev)
+    window.MELO.completeAI(sys, prev, "tone")
       .then((out) => {
         if (!out || !out.trim()) { toast("AI returned an empty rewrite"); return; }
         const b = $("#c-body");
@@ -862,16 +950,20 @@ function applyTone(tone, btn) {
   toast(`Rewritten (${tone})`, () => { body.value = prev; composeState.body = prev; });
 }
 
-function sendMail(scheduled) {
-  const cs = composeState;
-  if (!cs || !cs.to.trim()) { toast("Add a recipient first"); return; }
-  if (window.MELO && window.MELO.live && !scheduled) window.MELO.send(cs);
-  const body = cs.body.replace(/\{\{(\w+)\}\}/g, (m, w) => ((cs.fields && cs.fields[w]) || ""));
-  const a = acct(cs.from);
-  D.emails.unshift({
-    id: "sent-" + Date.now(),
+let sendHold = null; // { timer, cs } — the5-second Undo-send window (P0)
+function setSendBusy(on, label) {
+  const btn = document.querySelector('[data-act="send-mail"]');
+  if (!btn) return;
+  btn.disabled = !!on;
+  btn.innerHTML = on
+    ? `<span class="spin" aria-hidden="true"></span> ${esc(label || "Sending…")}`
+    : `${icon("send", 14)} Send`;
+}
+function sentRow(cs, rowId, body, a) {
+  return {
+    id: rowId,
     accountId: cs.from,
-    folder: scheduled ? "scheduled" : "sent",
+    folder: "sent",
     category: "work",
     fromName: "You",
     fromEmail: a.email,
@@ -884,12 +976,121 @@ function sendMail(scheduled) {
     starred: false,
     flagged: false,
     attachments: cs.chips.map((c) => c.name),
+  };
+}
+async function doSend(cs, rowId, body, a) {
+  sendHold = null;
+  setSendBusy(true, "Sending…");
+  D.emails.unshift(sentRow(cs, rowId, body, a));
+  render();
+  try {
+    await window.MELO.send(cs); // SMTP runs off the main thread (Rust side)
+  } finally {
+    setSendBusy(false);
+    composeState = null;
+    closeModalAnimated();
+    render();
+  }
+}
+function sendMail(scheduled) {
+  const cs = composeState;
+  if (!cs || !cs.to.trim()) { toast("Add a recipient first"); return; }
+  const body = cs.body.replace(/\{\{(\w+)\}\}/g, (m, w) => ((cs.fields && cs.fields[w]) || ""));
+  const a = acct(cs.from);
+  const rowId = "sent-" + Date.now();
+
+  if (scheduled) {
+    D.emails.unshift({ ...sentRow(cs, rowId, body, a), folder: "scheduled" });
+    composeState = null;
+    closeModalAnimated();
+    render();
+    queueScheduled(cs, scheduled, rowId);
+    toast(`Scheduled for ${scheduled} — sends while Melo is open`);
+    return;
+  }
+
+  const live = window.MELO && window.MELO.live;
+  if (!live) {
+    D.emails.unshift(sentRow(cs, rowId, body, a));
+    composeState = null;
+    closeModalAnimated();
+    render();
+    toast("Sent");
+    return;
+  }
+
+  // Undo send (P0): hold5 seconds with a visible spinner, then send.
+  // Nothing leaves the machine during the hold — click Undo to cancel.
+  setSendBusy(true, "Sending in 5s…");
+  toast("Sending in 5 seconds — Undo", () => {
+    if (!sendHold) return;
+    clearTimeout(sendHold.timer);
+    sendHold = null;
+    setSendBusy(false);
+    toast("Send cancelled");
   });
-  toast(scheduled ? `Scheduled for ${scheduled}` : "Sent");
-  composeState = null;
-  closeModalAnimated();
+  sendHold = { cs };
+  sendHold.timer = setTimeout(() => {
+    if (!sendHold) return;
+    const { cs: held } = sendHold;
+    doSend(held, rowId, body, a);
+  }, 5000);
+}
+
+/* Send later (P0): local scheduler — honest label, fires while Melo is open. */
+function queueScheduled(cs, slot, rowId) {
+  const at = parseSlot(slot);
+  if (!at) return; // unparseable slot stays in Scheduled; send manually
+  S.pendingSends = (S.pendingSends || []).filter((p) => p.rowId !== rowId);
+  S.pendingSends.push({ at, rowId, cs: { ...cs } });
+  save();
+}
+function parseSlot(slot) {
+  const now = new Date();
+  const s = String(slot || "").trim();
+  const m = /^(Today|Tomorrow),\s*(\d{1,2}):(\d{2})\s*(AM|PM)$/i.exec(s);
+  let base = null;
+  if (m) {
+    base = new Date(now);
+    if (m[1].toLowerCase() === "tomorrow") base.setDate(base.getDate() + 1);
+    let h = Number(m[2]) % 12;
+    if (/pm/i.test(m[4])) h += 12;
+    base.setHours(h, Number(m[3]), 0, 0);
+  } else {
+    const wd = /^([A-Za-z]+),\s*(\d{1,2}):(\d{2})\s*(AM|PM)$/.exec(s);
+    if (wd) {
+      const names = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"];
+      const idx = names.findIndex((n) => n.startsWith(wd[1].toLowerCase().slice(0, 3)));
+      if (idx >= 0) {
+        base = new Date(now);
+        let add = (idx - base.getDay() + 7) % 7;
+        if (add === 0) add = 7;
+        base.setDate(base.getDate() + add);
+        let h = Number(wd[2]) % 12;
+        if (/pm/i.test(wd[4])) h += 12;
+        base.setHours(h, Number(wd[3]), 0, 0);
+      }
+    }
+  }
+  return base && base.getTime() > now.getTime() ? base.getTime() : null;
+}
+function firePendingSends() {
+  if (!S.pendingSends || !S.pendingSends.length) return;
+  const now = Date.now();
+  const due = S.pendingSends.filter((p) => p.at <= now);
+  if (!due.length) return;
+  S.pendingSends = S.pendingSends.filter((p) => p.at > now);
+  save();
+  for (const p of due) {
+    const row = D.emails.find((x) => x.id === p.rowId);
+    if (row) row.folder = "sent";
+    if (window.MELO && window.MELO.live) window.MELO.send(p.cs);
+    else toast(`Scheduled mail sent: ${p.cs.subject || "(no subject)"}`);
+  }
   render();
 }
+setInterval(firePendingSends, 30000);
+firePendingSends(); // catch up on launch
 
 function openSubSheet(id, title, bodyHtml) {
   $("#modal-root").insertAdjacentHTML("beforeend", `
@@ -1043,6 +1244,120 @@ document.addEventListener("click", (ev) => {
       render();
       toast("Snoozed");
     }
+    return;
+  }
+  if (act.startsWith("block:")) {
+    const e = D.emails.find((x) => x.id === act.slice(6));
+    const addr = e && String(e.fromEmail || "").toLowerCase();
+    if (addr) {
+      S.blocked = S.blocked || [];
+      if (!S.blocked.includes(addr)) S.blocked.push(addr);
+      save();
+      if (S.selectedId === e.id) S.selectedId = null;
+      render();
+      toast(`Blocked ${addr}`, () => {
+        S.blocked = (S.blocked || []).filter((b) => b !== addr);
+        save();
+        render();
+      });
+    }
+    return;
+  }
+  if (act.startsWith("unsub:")) {
+    const e = D.emails.find((x) => x.id === act.slice(6));
+    if (e && e.listUnsub) {
+      openSubSheet("unsub-sub", "Unsubscribe", `
+        <p style="margin:0 0 12px">Open the unsubscribe link from <b>${esc(e.fromName || e.fromEmail)}</b> in your browser?</p>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary" data-act="unsub-go:${e.id}">Open link</button>
+          <button class="btn btn-ghost" data-act="close-sub:unsub-sub">Cancel</button>
+        </div>`);
+    }
+    return;
+  }
+  if (act.startsWith("unsub-go:")) {
+    const e = D.emails.find((x) => x.id === act.slice(9));
+    const sub = $("#unsub-sub");
+    if (sub) sub.remove();
+    if (e && e.listUnsub && window.MELO && window.MELO.openUrl) {
+      window.MELO.openUrl(String(e.listUnsub).replace(/^<|>$/g, ""));
+      toast("Opened unsubscribe link");
+    }
+    return;
+  }
+  if (act.startsWith("summ:")) {
+    const e = D.emails.find((x) => x.id === act.slice(5));
+    if (!e) return;
+    if (!isAiReady()) { toast("Turn on Composer AI in Settings first"); return; }
+    openSubSheet("summ-sub", "Summary", `<p style="margin:0">Summarizing…</p>`);
+    window.MELO.completeAI(
+      "Summarize this email in 3 short bullets. Plain text only, no preamble.",
+      (e.body || e.preview || "").slice(0, 6000),
+      "summary"
+    )
+      .then((out) => {
+        const el = $("#summ-sub .sheet-pad");
+        if (el) {
+          el.innerHTML = `<div style="white-space:pre-wrap;margin:0">${esc(out || "(no summary)")}</div>
+            <div style="margin-top:12px"><button class="btn btn-quiet" data-act="close-sub:summ-sub">Close</button></div>`;
+        }
+      })
+      .catch((err) => {
+        const el = $("#summ-sub .sheet-pad");
+        if (el) el.innerHTML = `<p style="margin:0">AI failed: ${esc(String(err))}</p>`;
+      });
+    return;
+  }
+  if (act.startsWith("label-pri:")) {
+    const parts = act.split(":"); // label-pri:<id>:<delta>
+    const id = parts[1];
+    const order = catOrder();
+    const i = order.indexOf(id);
+    const j = i + Number(parts[2]);
+    if (i >= 0 && j >= 0 && j < order.length) {
+      const tmp = order[i];
+      order[i] = order[j];
+      order[j] = tmp;
+      S.catOrder = order;
+      save();
+      render();
+    }
+    return;
+  }
+  if (act.startsWith("label-folder:")) {
+    const id = act.slice(13);
+    S.labelFolders = S.labelFolders || [];
+    S.labelFolders = S.labelFolders.includes(id)
+      ? S.labelFolders.filter((x) => x !== id)
+      : S.labelFolders.concat([id]);
+    save();
+    render();
+    return;
+  }
+  if (act.startsWith("label-del:")) {
+    const id = act.slice(10);
+    S.labels = (S.labels || []).filter((l) => l.id !== id);
+    if (S.catOrder) S.catOrder = S.catOrder.filter((x) => x !== id);
+    S.labelFolders = (S.labelFolders || []).filter((x) => x !== id);
+    save();
+    render();
+    toast("Label removed — mail stays where it was");
+    return;
+  }
+  if (act === "label-add") {
+    const nameEl = $("#melo-label-name");
+    const brEl = $("#melo-label-bracket");
+    const hueEl = $("#melo-label-hue");
+    const name = ((nameEl && nameEl.value) || "").trim();
+    if (!name) { toast("Name your label first"); return; }
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const id = "lbl-" + slug + "-" + String(Date.now()).slice(-4);
+    const bracket = (((brEl && brEl.value) || name)).trim().toLowerCase().replace(/[^a-z0-9]+/g, "-");
+    S.labels = S.labels || [];
+    S.labels.push({ id, name, bracket, hue: (hueEl && hueEl.value) || "#5b8af5" });
+    save();
+    render();
+    toast(`Label "${name}" added — tag subjects with [${bracket}]`);
     return;
   }
   if (act.startsWith("trash:")) {

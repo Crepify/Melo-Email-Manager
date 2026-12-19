@@ -61,6 +61,7 @@ pub struct FetchedMessage {
     pub preview: String,
     pub body_text: String,
     pub body_html: String,
+    pub list_unsub: String,
     pub size: i64,
 }
 
@@ -129,6 +130,7 @@ pub fn parse_rfc822(uid: i64, raw: &[u8], flags: &str) -> FetchedMessage {
             "message-id" => m.message_id = val,
             "in-reply-to" => m.in_reply_to = val,
             "references" => m.refs = val,
+            "list-unsubscribe" => m.list_unsub = val,
             "from" => {
                 if let Some(mailparse::MailAddr::Single(mb)) =
                     mailparse::addrparse(&val).ok().and_then(|a| a.first().cloned())
