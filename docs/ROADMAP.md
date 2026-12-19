@@ -98,3 +98,48 @@ contributors' repo changes, smoke must be ALL CLEAN before every push._
 - `node --check` on edited JS; rustc parse gate if Rust touched.
 - CI "Desktop builds" green before tagging; signed `latest.json` verified
   after tag.
+
+---
+
+## Forum-researched feature plan (2026-12-19, user green-lit)
+
+Sources: r/Thunderbird, r/privacy, r/degoogle, r/email, r/FuckMicrosoft,
+Hacker News (Minimail Show HN thread), Microsoft Q&A/feedback portal,
+Google Workspace support, 2026 client roundups (Canary/Kanmail/Point).
+
+**Filter (non-negotiable):** every feature must be local-first, button/consent
+triggered, zero telemetry — "nothing sent automatically, ever". Features that
+ARE surveillance (open/read receipts, remote-pixel firing, server-side mail
+mirrors) are permanently excluded — that is the opposite of what Melo stands
+for and the opposite of what privacy forums ask for.
+
+### P0 — launch polish (next build batch)
+1. **Undo send** (3–10s window) — top ask on Microsoft Q&A ("delay seconds, not minutes") and every Gmail thread.
+2. **Snooze** — bring an email back later (top ask across r/Thunderbird + Gmail help requests).
+3. **Send later** — local scheduler, honestly labeled (sends while Melo is open).
+4. **One-click unsubscribe** — List-Unsubscribe + mailto; HN's most-wanted ("best feature by far").
+5. **Tracking protection** — remote images blocked by default + per-sender allow (privacy forums' #1; matches "nothing loads unless you allow").
+6. **Templates** (canned responses) — requested in every client comparison.
+7. **Quick categories** — Personal / Updates / Newsletters grouping (Spark Smart Inbox ask) with calm, local heuristics.
+8. **Block sender / report spam** quick actions.
+
+### P1 — M3 AI router (button-triggered, local-first)
+9. Per-feature model routing (draft → cheap, summary → long-context), failover, cost meter.
+10. Thread summaries + draft replies + tone rewrite — local Ollama first (one-click setup shipped in v0.6.0), cloud opt-in.
+11. Natural-language local search over the on-device index.
+
+### P2 — M4 (spec review with user before build)
+12. Calendar via CalDAV (local-first; no cloud sync of events).
+13. OpenPGP (local keyring) — privacy-forums staple, Thunderbird parity.
+14. Client-side rules/filters (sorting stays on device).
+15. Export/backup to mbox (anti-lock-in — top switcher concern).
+16. Reminders/follow-ups ("ask if no reply by…").
+
+### Parallel tracks
+- **Microsoft Path C:** bake ONE Crepify Entra client ID (user supplies the single registration; paste-your-own stays as override) → Microsoft sign-in becomes plug-and-play for all users, zero Azure for them.
+- **Google verification:** 19th click → branding → data access with justification + video (unchanged).
+- **Contributor website:** console edit on launch day (unchanged).
+
+### Explicitly never
+Open/read receipts, remote-pixel loading, automatic sending, telemetry, mail
+mirrored to any Melo server.
